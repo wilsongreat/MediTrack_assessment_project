@@ -139,9 +139,9 @@ class TextApp:
 
     # Sets up the app. Nobody is signed in when the app starts, so user is None.
     def __init__(self, tracker, path):
-        self.tracker = tracker  # Holds all the records and the rules.
-        self.path = path  # Where the JSON data file is saved.
-        self.user = None  # The signed-in professional, or None.
+        self.tracker = tracker
+        self.path = path 
+        self.user = None  
 
 
 
