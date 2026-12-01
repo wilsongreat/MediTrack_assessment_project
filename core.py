@@ -12,8 +12,8 @@ from datetime import date, datetime
 
 # ----- Settings -----
 
-FILE_VERSION = 5
-OLDEST_FILE_VERSION = 2 
+FILE_VERSION = 6
+OLDEST_FILE_VERSION =  2 
 PASSWORD_MIN_LENGTH = 10
 PASSWORD_MAX_LENGTH = 128
 EMAIL_MAX_LENGTH = 254
@@ -43,6 +43,14 @@ BOOKED = "booked"
 COMPLETED = "completed"
 CANCELLED = "cancelled"
 STATUSES = [BOOKED, COMPLETED, CANCELLED]
+
+# A prescription's status 
+ACTIVE = "active"
+STOPPED = "stopped"
+PRESCRIPTION_STATUSES = [ACTIVE, STOPPED]
+
+NOTES_MAX_LENGTH = 500  
+RECOMMENDATION_MAX_LENGTH = 1000
 
 
 # ----- Errors -----
@@ -202,6 +210,25 @@ def parse_reason(value):
 def appointment_time(appointment):
     return appointment.when
 
+def parse_optional_text(value, label, max_length):
+    text = " ".join(str(value).split())
+    if len(text) > max_length:
+        raise ValidationError(f"{label} must be {max_length} characters or fewer.")
+    return text
+
+
+def name_words(text):
+    words = []
+    for word in re.split(r"[^a-z]+", str(text).lower()):
+        if word.endswith("s"):
+            word = word[:-1]
+        if len(word) >= 4:
+            words.append(word)
+    return words
+
+
+def appointment_time(appointment):
+    return appointment.when
 # ----- Records ----
 
 # A medical professional. Every account belongs to one professional.
@@ -251,22 +278,51 @@ class Appointment:
     reason: str
     status: str 
 
+# A prescription for a patient, written by a professional at a completed appointment.
+@dataclass
+class Prescription:
+    id: str  
+    professional_id: str
+    patient_id: str
+    appointment_id: str  
+    medicine: str 
+    dose: str  
+    frequency: str
+    duration: str  
+    notes: str 
+    status: str  
+    stopped_on: str 
+    stop_reason: str 
+
+
+# A recommendation for a patient, written by a professional at a completed appointment.
+@dataclass
+class Recommendation:
+    id: str 
+    professional_id: str
+    patient_id: str
+    appointment_id: str
+    text: str
+
 # ----- The tracker -----
 
 
 # MediTrack holds every professional and account, and the rules for them.
 class MediTrack:
 
-    # Starts with no records. Dictionaries let us find a record quickly
-    # by its key: professionals by ID, accounts by email.
+    # Starts with no records. 
     def __init__(self):
         self.professionals = {}
         self.accounts = {}
         self.patients = {}
         self.appointments = {}
+        self.prescriptions = {}
+        self.recommendations = {}
+        self.last_professional_number = 0
+        self.last_patient_number = 0
         self.last_appointment_number = 0
-        self.last_professional_number = 0  
-        self.last_patient_number = 0  
+        self.last_prescription_number = 0
+        self.last_recommendation_number = 0
 
     # Finds a professional by ID
     def get_professional(self, professional_id):
@@ -471,6 +527,144 @@ class MediTrack:
             raise ValidationError(f"{appointment.id} hasn't started yet, so it can't be completed.")
         appointment.status = COMPLETED
         return appointment
+    
+
+
+    # ----- Prescriptions and recommendations -----
+
+    # Makes the next prescription ID: RX-0001.
+    def new_prescription_id(self):
+        self.last_prescription_number = self.last_prescription_number + 1
+        return f"RX-{self.last_prescription_number:04d}"
+
+    # Makes the next recommendation ID: REC-0001.
+    def new_recommendation_id(self):
+        self.last_recommendation_number = self.last_recommendation_number + 1
+        return f"REC-{self.last_recommendation_number:04d}"
+
+    # Finds one of this professional's appointments
+    def get_completed_appointment(self, professional_id, appointment_id):
+        appointment = self.get_appointment(professional_id, appointment_id)
+        if appointment.status != COMPLETED:
+            raise ValidationError(
+                f"{appointment.id} is {appointment.status}. Prescriptions and "
+                "recommendations can only be added to completed appointments."
+            )
+        return appointment
+
+    # Returns a list of the patient's allergies that look like this medicine
+    def allergy_matches(self, patient, medicine):
+        medicine_text = str(medicine).strip().lower()
+        medicine_words = name_words(medicine)
+        matches = []
+        if medicine_text == "":
+            return matches
+        for allergy in patient.allergies:
+            if allergy.lower() in medicine_text:
+                matches.append(allergy)
+                continue
+            for word in name_words(allergy):
+                if word in medicine_words:
+                    matches.append(allergy)
+                    break
+        return matches
+
+    # Adds a prescription to a completed appointment and returns it
+    def add_prescription(self, professional_id, appointment_id, medicine, dose, frequency,
+                         duration, notes="", allow_allergy=False):
+        appointment = self.get_completed_appointment(professional_id, appointment_id)
+        patient = self.get_patient(professional_id, appointment.patient_id)
+        clean_medicine = clean_text(medicine, "Medicine")
+        clean_dose = clean_text(dose, "Dose")
+        clean_frequency = clean_text(frequency, "How often")
+        clean_duration = clean_text(duration, "How long")
+        clean_notes = parse_optional_text(notes, "Notes", NOTES_MAX_LENGTH)
+        matches = self.allergy_matches(patient, clean_medicine)
+        if len(matches) > 0 and not allow_allergy:
+            raise ConflictError(
+                f"{patient.name} is allergic to {', '.join(matches)}. "
+                "The prescription was not added."
+            )
+
+        prescription = Prescription(
+            self.new_prescription_id(), appointment.professional_id, patient.id,
+            appointment.id, clean_medicine, clean_dose, clean_frequency, clean_duration,
+            clean_notes, ACTIVE, "", "",
+        )
+        self.prescriptions[prescription.id] = prescription
+        return prescription
+
+    # Finds one of this professional's prescriptions by ID
+    def get_prescription(self, professional_id, prescription_id):
+        professional = self.get_professional(professional_id)
+        key = str(prescription_id).strip().upper()
+        if key not in self.prescriptions:
+            raise NotFoundError(f"You have no prescription '{prescription_id}'.")
+        prescription = self.prescriptions[key]
+        if prescription.professional_id != professional.id:
+            raise NotFoundError(f"You have no prescription '{prescription_id}'.")
+        return prescription
+
+    # Returns a list of this professional's prescriptions, in the order they were added.
+    def list_prescriptions(self, professional_id, patient_id=None):
+        professional = self.get_professional(professional_id)
+        if patient_id is not None:
+            patient_id = self.get_patient(professional.id, patient_id).id
+        active = []
+        stopped = []
+        for prescription in self.prescriptions.values():
+            if prescription.professional_id != professional.id:
+                continue
+            if patient_id is not None and prescription.patient_id != patient_id:
+                continue
+            if prescription.status == ACTIVE:
+                active.append(prescription)
+            else:
+                stopped.append(prescription)
+        return active + stopped
+
+    # Returns a list of the prescriptions given at one appointment.
+    def prescriptions_for_appointment(self, professional_id, appointment_id):
+        appointment = self.get_appointment(professional_id, appointment_id)
+        result = []
+        for prescription in self.prescriptions.values():
+            if prescription.appointment_id == appointment.id:
+                result.append(prescription)
+        return result
+
+    # Stops a prescription and returns it. The reason is optional.
+    def stop_prescription(self, professional_id, prescription_id, reason="", today=None):
+        if today is None:
+            today = date.today()
+        prescription = self.get_prescription(professional_id, prescription_id)
+        clean_reason = parse_optional_text(reason, "Reason", NOTES_MAX_LENGTH)
+        if prescription.status != ACTIVE:
+            raise ConflictError(f"{prescription.id} is already stopped.")
+        prescription.status = STOPPED
+        prescription.stopped_on = today.isoformat()
+        prescription.stop_reason = clean_reason
+        return prescription
+
+    # Adds a recommendation to a completed appointment and returns it.
+    def add_recommendation(self, professional_id, appointment_id, text):
+        appointment = self.get_completed_appointment(professional_id, appointment_id)
+        clean = clean_text(text, "Recommendation", RECOMMENDATION_MAX_LENGTH)
+        recommendation = Recommendation(
+            self.new_recommendation_id(), appointment.professional_id,
+            appointment.patient_id, appointment.id, clean,
+        )
+        self.recommendations[recommendation.id] = recommendation
+        return recommendation
+
+    # Returns a list of the recommendations given at one appointment.
+    def recommendations_for_appointment(self, professional_id, appointment_id):
+        appointment = self.get_appointment(professional_id, appointment_id)
+        result = []
+        for recommendation in self.recommendations.values():
+            if recommendation.appointment_id == appointment.id:
+                result.append(recommendation)
+        return result
+
 
     # ----- Saving and loading -----
 
@@ -488,18 +682,27 @@ class MediTrack:
         appointments = []
         for appointment in self.appointments.values():
             appointments.append(vars(appointment))
+        prescriptions = []
+        for prescription in self.prescriptions.values():
+            prescriptions.append(vars(prescription))
+        recommendations = []
+        for recommendation in self.recommendations.values():
+            recommendations.append(vars(recommendation))
         data = {
             "version": FILE_VERSION,
             "professionals": professionals,
             "accounts": accounts,
             "patients": patients,
             "appointments": appointments,
+            "prescriptions": prescriptions,
+            "recommendations": recommendations,
         }
 
         folder = os.path.dirname(os.path.abspath(path))
         temp_path = None
         try:
             os.makedirs(folder, exist_ok=True)
+            # mkstemp makes a file only its owner can read and write.
             handle, temp_path = tempfile.mkstemp(dir=folder, suffix=".tmp")
             with os.fdopen(handle, "w", encoding="utf-8") as file:
                 json.dump(data, file, indent=2)
@@ -538,6 +741,11 @@ class MediTrack:
         if version >= 5:
             for item in data["appointments"]:
                 tracker.load_appointment(item)
+        if version >= 6:
+            for item in data["prescriptions"]:
+                tracker.load_prescription(item)
+            for item in data["recommendations"]:
+                tracker.load_recommendation(item)
         return tracker
 
     # Checks one professional from the file and adds it.
@@ -617,3 +825,67 @@ class MediTrack:
         )
         if int(number) > self.last_appointment_number:
             self.last_appointment_number = int(number)
+
+
+    # A prescription for a patient, written by a professional at a completed appointment.
+    def load_prescription(self, item):
+        prescription_id = str(item["id"])
+        prefix, _, number = prescription_id.partition("-")
+        if prefix != "RX" or not number.isdigit():
+            raise ValidationError(f"unexpected ID '{prescription_id}'")
+        if prescription_id in self.prescriptions:
+            raise ValidationError(f"duplicate ID '{prescription_id}'")
+        appointment = self.get_completed_appointment(
+            item["professional_id"], item["appointment_id"]
+        )
+        if item["patient_id"] != appointment.patient_id:
+            raise ValidationError(f"{prescription_id} has the wrong patient")
+        status = str(item["status"])
+        if status not in PRESCRIPTION_STATUSES:
+            raise ValidationError(f"unknown status '{status}'")
+        if status == STOPPED:
+            stopped_on = datetime.strptime(str(item["stopped_on"]), "%Y-%m-%d").date().isoformat()
+        else:
+            stopped_on = ""
+            if item["stopped_on"] != "" or item["stop_reason"] != "":
+                raise ValidationError(f"{prescription_id} is active but has a stop date or reason")
+        prescription = Prescription(
+            prescription_id,
+            appointment.professional_id,
+            appointment.patient_id,
+            appointment.id,
+            clean_text(item["medicine"], "Medicine"),
+            clean_text(item["dose"], "Dose"),
+            clean_text(item["frequency"], "How often"),
+            clean_text(item["duration"], "How long"),
+            parse_optional_text(item["notes"], "Notes", NOTES_MAX_LENGTH),
+            status,
+            stopped_on,
+            parse_optional_text(item["stop_reason"], "Reason", NOTES_MAX_LENGTH),
+        )
+        self.prescriptions[prescription_id] = prescription
+        if int(number) > self.last_prescription_number:
+            self.last_prescription_number = int(number)
+
+
+
+    # A recommendation for a patient, written by a professional at a completed appointment.
+    def load_recommendation(self, item):
+        recommendation_id = str(item["id"])
+        prefix, _, number = recommendation_id.partition("-")
+        if prefix != "REC" or not number.isdigit():
+            raise ValidationError(f"unexpected ID '{recommendation_id}'")
+        if recommendation_id in self.recommendations:
+            raise ValidationError(f"duplicate ID '{recommendation_id}'")
+        appointment = self.get_completed_appointment(
+            item["professional_id"], item["appointment_id"]
+        )
+        if item["patient_id"] != appointment.patient_id:
+            raise ValidationError(f"{recommendation_id} has the wrong patient")
+        text = clean_text(item["text"], "Recommendation", RECOMMENDATION_MAX_LENGTH)
+        self.recommendations[recommendation_id] = Recommendation(
+            recommendation_id, appointment.professional_id, appointment.patient_id,
+            appointment.id, text,
+        )
+        if int(number) > self.last_recommendation_number:
+            self.last_recommendation_number = int(number)

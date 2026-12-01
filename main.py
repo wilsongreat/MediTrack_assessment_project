@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 
 
-from core import BOOKED, MediTrack,MediTrackError, check_password, clean_text, parse_appointment_time, parse_date_of_birth, parse_phone, parse_allergies, parse_reason, to_datetime
+from core import ACTIVE, BOOKED, COMPLETED, NOTES_MAX_LENGTH, RECOMMENDATION_MAX_LENGTH, MediTrack,MediTrackError, check_password, clean_text, parse_appointment_time, parse_date_of_birth, parse_optional_text, parse_phone, parse_allergies, parse_reason, to_datetime
 
 
 ## Constants
@@ -132,6 +132,14 @@ def ask_allergies(current=None):
 def describe_time(when):
     return to_datetime(when).strftime("%a %d %b %Y at %H:%M")
 
+def ask_optional_text(question, label, max_length):
+    while True:
+        answer = ask(question)
+        try:
+            return parse_optional_text(answer, label, max_length)
+        except MediTrackError as error:
+            print(f"  {error}")
+
 
 # TextApp is the whole text-based app. It remembers the data (tracker),
 # where to save it (path) and who is signed in (user).
@@ -188,12 +196,41 @@ class TextApp:
     # appointment, then the menu of patient and appointment options.
     # Signing out sets user back to None and returns to the start menu.
     # Any error is printed, and the menu shows again.
+    def start_menu(self):
+        while self.user is None:
+            print()
+            print("Welcome. Sign up or sign in.")
+            print(" 1. Sign up")
+            print(" 2. Sign in")
+            print(" 0. Exit")
+            choice = input("Choose an option: ").strip()
+            if choice == "0":
+                return False
+            print()
+            try:
+                if choice == "1":
+                    self.sign_up()
+                elif choice == "2":
+                    self.sign_in()
+                else:
+                    print("Please enter a number from 0 to 2.")
+            except CancelledInput:
+                print("Cancelled.")
+            except MediTrackError as error:
+                print(f"Could not do that: {error}")
+        return True
+
+    # Shows who is signed in, how many patients they have and their next
+    # appointment, then the menu of patient and appointment options.
+    # Signing out sets user back to None and returns to the start menu.
+    # Any error is printed, and the menu shows again.
     def signed_in_menu(self):
         while True:
             print()
             print(f"Signed in as {self.user.name} ({self.user.id}).")
             print(self.patient_count_text())
             print(self.next_appointment_text())
+            print(self.active_prescription_text())
             print(" 1. Add a patient")
             print(" 2. List my patients")
             print(" 3. Edit a patient")
@@ -201,6 +238,11 @@ class TextApp:
             print(" 5. List my appointments")
             print(" 6. Cancel an appointment")
             print(" 7. Mark an appointment as completed")
+            print(" 8. Add a prescription")
+            print(" 9. Add a recommendation")
+            print(" 10. List a patient's prescriptions")
+            print(" 11. Stop a prescription")
+            print(" 12. View an appointment")
             print(" 0. Sign out")
             choice = input("Choose an option: ").strip()
             if choice == "0":
@@ -223,8 +265,18 @@ class TextApp:
                     self.cancel_appointment()
                 elif choice == "7":
                     self.complete_appointment()
+                elif choice == "8":
+                    self.add_prescription()
+                elif choice == "9":
+                    self.add_recommendation()
+                elif choice == "10":
+                    self.list_patient_prescriptions()
+                elif choice == "11":
+                    self.stop_prescription()
+                elif choice == "12":
+                    self.view_appointment()
                 else:
-                    print("Please enter a number from 0 to 7.")
+                    print("Please enter a number from 0 to 12.")
             except CancelledInput:
                 print("Cancelled.")
             except MediTrackError as error:
@@ -246,6 +298,16 @@ class TextApp:
             return "No upcoming appointments."
         patient = self.tracker.get_patient(self.user.id, appointment.patient_id)
         return f"Next appointment: {patient.name}, {describe_time(appointment.when)}."
+    
+    def active_prescription_text(self):
+        count = 0
+        for prescription in self.tracker.list_prescriptions(self.user.id):
+            if prescription.status == ACTIVE:
+                count = count + 1
+        if count == 1:
+            return "You have 1 active prescription."
+        return f"You have {count} active prescriptions."
+    
 
     # Prints a message about what changed, then saves all the data to the JSON file. 
     def save(self, message):
@@ -469,6 +531,191 @@ class TextApp:
         self.save(f"Marked {appointment.id} as completed.")
 
 
+
+    # ----- Prescriptions and recommendations -----
+
+    # Prints  prescriptions 
+    def print_prescription(self, prescription):
+        patient = self.tracker.get_patient(self.user.id, prescription.patient_id)
+        print(
+            f"  {prescription.id}  {patient.name}: {prescription.medicine} {prescription.dose}, "
+            f"{prescription.frequency}, for {prescription.duration} "
+            f"(from {prescription.appointment_id})"
+        )
+        if prescription.notes != "":
+            print(f"    Notes: {prescription.notes}")
+        if prescription.status != ACTIVE:
+            line = f"    Stopped on {prescription.stopped_on}"
+            if prescription.stop_reason != "":
+                line = line + f": {prescription.stop_reason}"
+            print(line)
+
+
+# Chooses one of the signed-in user's completed appointments. 
+    def choose_completed_appointment(self):
+        completed = []
+        for appointment in self.tracker.list_appointments(self.user.id):
+            if appointment.status == COMPLETED:
+                completed.append(appointment)
+        if len(completed) == 0:
+            print("You have no completed appointments. Prescriptions and recommendations")
+            print("are added after an appointment. Choose 7 to mark one as completed.")
+            return None
+        print("Completed appointments:")
+        for appointment in completed:
+            self.print_appointment(appointment)
+        print()
+        appointment_id = ask("Which appointment? Type its ID, like APT-0001")
+        return self.tracker.get_completed_appointment(self.user.id, appointment_id)
+    
+    # Adds a prescription for one of the signed-in user's completed appointments.
+    def add_prescription(self):
+        appointment = self.choose_completed_appointment()
+        if appointment is None:
+            return
+        patient = self.tracker.get_patient(self.user.id, appointment.patient_id)
+        print(f"Prescribing for {patient.name}. Allergies: {describe_allergies(patient.allergies)}")
+
+        medicine = ask_text("Medicine", "Medicine")
+        matches = self.tracker.allergy_matches(patient, medicine)
+        allow_allergy = False
+        if len(matches) > 0:
+            print(f"WARNING: {patient.name} is allergic to {', '.join(matches)}.")
+            sure = ask("Type y to prescribe it anyway")
+            if sure.lower() != "y":
+                print("Prescription not added.")
+                return
+            allow_allergy = True
+
+        dose = ask_text("Dose (like 500 mg)", "Dose")
+        frequency = ask_text("How often (like 3 times a day)", "How often")
+        duration = ask_text("How long (like 7 days)", "How long")
+        notes = ask_optional_text("Notes (optional, press Enter to skip)", "Notes", NOTES_MAX_LENGTH)
+
+        prescription = self.tracker.add_prescription(
+            self.user.id, appointment.id, medicine, dose, frequency, duration, notes, allow_allergy
+        )
+        self.save(
+            f"Added {prescription.id}: {prescription.medicine} {prescription.dose} "
+            f"for {patient.name}."
+        )
+    # Adds a recommendation (advice, like "Rest for 3 days") to a completed
+    # appointment.
+    def add_recommendation(self):
+        appointment = self.choose_completed_appointment()
+        if appointment is None:
+            return
+        patient = self.tracker.get_patient(self.user.id, appointment.patient_id)
+        print(f"Recommendation for {patient.name}.")
+        while True:
+            text = ask("Recommendation")
+            try:
+                text = clean_text(text, "Recommendation", RECOMMENDATION_MAX_LENGTH)
+                break
+            except MediTrackError as error:
+                print(f"  {error}")
+        recommendation = self.tracker.add_recommendation(self.user.id, appointment.id, text)
+        self.save(f"Added {recommendation.id} for {patient.name}.")
+
+    # Shows the patients, asks which one, then prints that patient's
+    def list_patient_prescriptions(self):
+        has_patients = self.list_patients()
+        if not has_patients:
+            return
+        print()
+        patient_id = ask("Which patient? Type their ID, like PAT-0001")
+        patient = self.tracker.get_patient(self.user.id, patient_id)
+        prescriptions = self.tracker.list_prescriptions(self.user.id, patient.id)
+        if len(prescriptions) == 0:
+            print(f"{patient.name} has no prescriptions yet.")
+            return
+
+        active = []
+        stopped = []
+        for prescription in prescriptions:
+            if prescription.status == ACTIVE:
+                active.append(prescription)
+            else:
+                stopped.append(prescription)
+        print(f"Active prescriptions for {patient.name}:")
+        if len(active) == 0:
+            print("  None.")
+        for prescription in active:
+            self.print_prescription(prescription)
+        if len(stopped) > 0:
+            print("Stopped:")
+            for prescription in stopped:
+                self.print_prescription(prescription)
+
+
+    def stop_prescription(self):
+        active = []
+        for prescription in self.tracker.list_prescriptions(self.user.id):
+            if prescription.status == ACTIVE:
+                active.append(prescription)
+        if len(active) == 0:
+            print("You have no active prescriptions to stop.")
+            return
+        print("Active prescriptions:")
+        for prescription in active:
+            self.print_prescription(prescription)
+        print()
+
+        prescription_id = ask("Which prescription? Type its ID, like RX-0001")
+        prescription = self.tracker.get_prescription(self.user.id, prescription_id)
+        if prescription.status != ACTIVE:
+            print(f"{prescription.id} is already stopped.")
+            return
+        sure = ask(f"Stop {prescription.id} ({prescription.medicine})? Type y to confirm")
+        if sure.lower() != "y":
+            print("Not stopped.")
+            return
+        reason = ask_optional_text("Reason (optional, press Enter to skip)", "Reason",
+                                   NOTES_MAX_LENGTH)
+        self.tracker.stop_prescription(self.user.id, prescription.id, reason)
+        self.save(f"Stopped {prescription.id}.")
+
+
+    def view_appointment(self):
+        appointments = self.tracker.list_appointments(self.user.id)
+        if len(appointments) == 0:
+            print("You have no appointments yet. Choose 4 to book one.")
+            return
+        print("Your appointments:")
+        for appointment in appointments:
+            self.print_appointment(appointment)
+        print()
+
+        appointment_id = ask("Which appointment? Type its ID, like APT-0001")
+        appointment = self.tracker.get_appointment(self.user.id, appointment_id)
+        patient = self.tracker.get_patient(self.user.id, appointment.patient_id)
+        print()
+        print(f"{appointment.id}: {patient.name} ({patient.id})")
+        print(f"  When: {describe_time(appointment.when)}")
+        print(f"  Status: {appointment.status}")
+        if appointment.reason != "":
+            print(f"  Reason: {appointment.reason}")
+        print(f"  Allergies: {describe_allergies(patient.allergies)}")
+
+        prescriptions = self.tracker.prescriptions_for_appointment(self.user.id, appointment.id)
+        print("Prescriptions:")
+        if len(prescriptions) == 0:
+            print("  None.")
+        for prescription in prescriptions:
+            line = (
+                f"  {prescription.id}  {prescription.medicine} {prescription.dose}, "
+                f"{prescription.frequency}, for {prescription.duration}  [{prescription.status}]"
+            )
+            print(line)
+
+        recommendations = self.tracker.recommendations_for_appointment(
+            self.user.id, appointment.id
+        )
+        print("Recommendations:")
+        if len(recommendations) == 0:
+            print("  None.")
+        for recommendation in recommendations:
+            print(f"  {recommendation.id}  {recommendation.text}")
 
 def main():
     try:
