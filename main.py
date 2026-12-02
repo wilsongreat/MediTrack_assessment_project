@@ -132,6 +132,33 @@ def ask_allergies(current=None):
 def describe_time(when):
     return to_datetime(when).strftime("%a %d %b %Y at %H:%M")
 
+# Returns a line like "You have 3 patients." for one professional.
+# It says "patient" for one and "patients" for any other number.
+def patient_count_text(tracker, professional_id):
+    count = len(tracker.list_patients(professional_id))
+    if count == 1:
+        return "You have 1 patient."
+    return f"You have {count} patients."
+
+# Returns a line about the professional's next upcoming appointment.
+def next_appointment_text(tracker, professional_id):
+    appointment = tracker.next_appointment(professional_id)
+    if appointment is None:
+        return "No upcoming appointments."
+    patient = tracker.get_patient(professional_id, appointment.patient_id)
+    return f"Next appointment: {patient.name}, {describe_time(appointment.when)}."
+
+# Returns a line like "You have 3 active prescriptions." for one professional.
+def active_prescription_text(tracker, professional_id):
+    count = 0
+    for prescription in tracker.list_prescriptions(professional_id):
+        if prescription.status == ACTIVE:
+            count = count + 1
+    if count == 1:
+        return "You have 1 active prescription."
+    return f"You have {count} active prescriptions."
+
+# Asks for an optional piece of text, like notes or a reason. Enter skips it.
 def ask_optional_text(question, label, max_length):
     while True:
         answer = ask(question)
@@ -139,7 +166,6 @@ def ask_optional_text(question, label, max_length):
             return parse_optional_text(answer, label, max_length)
         except MediTrackError as error:
             print(f"  {error}")
-
 
 # TextApp is the whole text-based app. It remembers the data (tracker),
 # where to save it (path) and who is signed in (user).
@@ -283,31 +309,16 @@ class TextApp:
                 print(f"Could not do that: {error}")
 
 
-     # Returns a line like "You have 3 patients." for the signed-in user.
-    # It says "patient" for one and "patients" for any other number.
+    # Summary lines for the signed-in user. The shared functions above
+    # do the work, so the text app and the GUI show the same wording.
     def patient_count_text(self):
-        count = len(self.tracker.list_patients(self.user.id))
-        if count == 1:
-            return "You have 1 patient."
-        return f"You have {count} patients."
-    
+        return patient_count_text(self.tracker, self.user.id)
 
     def next_appointment_text(self):
-        appointment = self.tracker.next_appointment(self.user.id)
-        if appointment is None:
-            return "No upcoming appointments."
-        patient = self.tracker.get_patient(self.user.id, appointment.patient_id)
-        return f"Next appointment: {patient.name}, {describe_time(appointment.when)}."
-    
+        return next_appointment_text(self.tracker, self.user.id)
+
     def active_prescription_text(self):
-        count = 0
-        for prescription in self.tracker.list_prescriptions(self.user.id):
-            if prescription.status == ACTIVE:
-                count = count + 1
-        if count == 1:
-            return "You have 1 active prescription."
-        return f"You have {count} active prescriptions."
-    
+        return active_prescription_text(self.tracker, self.user.id)
 
     # Prints a message about what changed, then saves all the data to the JSON file. 
     def save(self, message):
