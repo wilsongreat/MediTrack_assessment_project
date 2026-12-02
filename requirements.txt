@@ -1,0 +1,478 @@
+MEDITRACK - REQUIREMENTS
+========================
+
+What the app is for
+-------------------
+MediTrack helps a medical professional (a doctor, nurse or other clinician)
+keep track of their patients, the appointments they book with them, and the
+prescriptions and recommendations they give after each appointment.
+
+It runs on one computer, without the internet. Everything is saved in one
+file on that computer, called meditrack_data.json. There are two versions
+that do the same things and share that file:
+- a text version (main.py), used by typing menu numbers and answers
+- a window version (gui.py), used with buttons, tables and forms
+
+Who uses it
+-----------
+- Medical professional: the only kind of user. Each professional has their
+  own account and only ever sees their own patients, appointments and
+  prescriptions.
+
+
+How to read this document
+-------------------------
+Each requirement has:
+- an ID, like FR-01 (functional requirement) or NFR-01 (non-functional
+  requirement)
+- a priority:
+    MUST   - the app is not acceptable without it
+    SHOULD - important, and expected, but the app still works without it
+    COULD  - nice to have
+- what the app must do, in plain words
+- "Test:" - a simple check that shows whether the requirement is met
+
+Functional requirements say WHAT the app does.
+Non-functional requirements say HOW WELL it does it (safety, ease of use,
+reliability and so on).
+
+
+=====================================================================
+PART 1 - FUNCTIONAL REQUIREMENTS
+=====================================================================
+
+1. Accounts: signing up, signing in and signing out
+---------------------------------------------------
+
+FR-01  MUST  Sign up
+  A new professional can create an account by giving their full name,
+  their specialty (for example "Cardiology"), their email address and a
+  password, typed twice. Once the account is created they are signed in
+  straight away and given an ID like PRO-0001.
+  Test: Sign up with a name, specialty, new email and a 10-character
+  password typed the same twice. The home screen appears, showing
+  "Signed in as <name> (PRO-0001), <specialty>".
+
+FR-02  MUST  Sign-up details are checked
+  The account is not created, and a clear message is shown, if:
+  - the name or specialty is empty, or longer than 100 characters
+  - the email does not look like name@example.com (or is over 254 characters)
+  - the email is already used by another account (upper and lower case
+    count as the same, so Ada@Example.com and ada@example.com match)
+  - the password is shorter than 10 or longer than 128 characters
+  - the two passwords do not match
+  The other details stay filled in so the user only fixes the mistake;
+  the password boxes are emptied.
+  Test: Try each mistake above. Each time a message explains the problem,
+  no account is created, and the name stays filled in.
+
+FR-03  MUST  Sign in
+  A professional signs in with their email and password.
+  Test: Sign out, then sign in with the same email and password. The home
+  screen appears with their name.
+
+FR-04  MUST  Wrong sign-in details give one general message
+  A wrong password and an email that has no account both give exactly the
+  same message: "Email or password is incorrect." This stops someone from
+  finding out which emails have accounts. The password box is emptied and
+  the email is kept.
+  Test: Sign in with a wrong password, then with an unknown email. Both show
+  the same message.
+
+FR-05  MUST  Sign out
+  A signed-in professional can sign out. This returns to the sign-in screen
+  and clears every form, so the next person sees none of their details.
+  Test: Sign out. The sign-in screen shows, and opening any form after
+  signing in again shows it empty.
+
+FR-06  MUST  Each professional only sees their own records
+  Patients, appointments, prescriptions and recommendations belong to the
+  professional who added them. Nobody else can see, change or use them,
+  even by typing their ID.
+  Test: Professional A adds a patient. Professional B signs in: the patient
+  list is empty, and typing A's patient ID gives "You have no patient ...".
+
+FR-07  SHOULD  Home screen summary
+  After signing in, the home screen shows three lines:
+  - how many patients the professional has ("You have 1 patient." /
+    "You have 3 patients.")
+  - their next upcoming appointment, with the patient's name and the time,
+    or "No upcoming appointments."
+  - how many active prescriptions they have
+  Test: With 1 patient, 1 future appointment and 2 active prescriptions,
+  the home screen shows all three numbers correctly, using "patient" for
+  one and "patients" for more.
+
+
+2. Patients
+-----------
+
+FR-08  MUST  Add a patient
+  The professional adds a patient by giving:
+  - full name (required, up to 100 characters)
+  - date of birth (required), typed as year-month-day, like 1990-04-23
+  - phone number (optional)
+  - allergies (optional), separated by commas, like "Penicillin, Peanuts"
+  Each patient gets an ID like PAT-0001.
+  Test: Add "Ada Obi", born 1990-04-23, allergies "Penicillin, Peanuts".
+  She appears in the list as PAT-0001 with both allergies.
+
+FR-09  MUST  Patient details are checked
+  The patient is not added, and a clear message is shown, if:
+  - the name is empty
+  - the date of birth is not in the year-month-day form, is in the future,
+    or is before 1900
+  - the phone number is not 7 to 20 digits, spaces, dashes or brackets
+    (a + at the start is allowed)
+  - the same allergy is listed twice (ignoring upper and lower case)
+  - there are more than 20 allergies
+  - the professional already has a patient with the same name and date of
+    birth
+  Test: Try each mistake above. Each gives a message and nothing is added.
+
+FR-10  MUST  List patients
+  The professional can see all their patients with their ID, name, date of
+  birth, phone and allergies. If there are none, the app says so and
+  explains how to add one.
+  Test: With no patients, a "No patients yet" message shows. After adding
+  two, both appear in the list.
+
+FR-11  MUST  Edit a patient
+  The professional can change a patient's name, date of birth, phone and
+  allergies. The current details are shown so only the changes need typing.
+  - In the text version, pressing Enter keeps the current answer, and typing
+    "none" clears the phone or allergies.
+  - In the window version, the form opens already filled in.
+  The same checks as FR-09 apply. If nothing was changed, the app says
+  "No changes made." and does not save.
+  Test: Edit Ada's phone. The list shows the new phone and the other
+  details are unchanged. Editing without changing anything shows
+  "No changes made."
+
+
+3. Appointments
+---------------
+
+FR-12  MUST  Book an appointment
+  The professional books an appointment by choosing one of their patients,
+  giving a date and time on the 24-hour clock, like 2026-11-30 14:30, and an
+  optional reason (up to 200 characters). Each appointment gets an ID like
+  APT-0001 and starts with the status "booked".
+  Test: Book Ada for a future date. It appears in the appointments list as
+  APT-0001, "booked".
+
+FR-13  MUST  Booking is checked
+  The appointment is not booked, and a clear message is shown, if:
+  - no patient is chosen, or the professional has no patients yet
+  - the date and time are missing or not in the right form
+  - the time is not in the future
+  - the professional already has a booked appointment at exactly the same
+    time
+  Test: Try a past time, and a time already booked. Both give a message and
+  nothing is booked.
+
+FR-14  MUST  List appointments
+  The professional can see their appointments, earliest first, with the ID,
+  date and time, patient, status and reason.
+  - The text version lists upcoming appointments first, then earlier or
+    closed ones.
+  - The window version shows cancelled and completed ones in grey, and shows
+    "booked, ready to complete" for a booked appointment whose time has
+    passed.
+  Test: Book two appointments. Both are listed in time order with the
+  correct patient and status.
+
+FR-15  MUST  Cancel an appointment
+  The professional can cancel a booked appointment. The app asks them to
+  confirm first. A cancelled appointment stays in the list, marked
+  "cancelled", and its time becomes free to book again. Completed or already
+  cancelled appointments cannot be cancelled.
+  Test: Cancel APT-0001 and answer "no": nothing changes. Cancel again and
+  answer "yes": it shows "cancelled", and a new appointment can be booked
+  at the same time.
+
+FR-16  MUST  Mark an appointment as completed
+  The professional can mark a booked appointment as completed, but only once
+  its start time has passed. Cancelled appointments cannot be completed.
+  Test: Try to complete a future appointment: a message says it hasn't
+  started yet. Complete a past one: its status becomes "completed".
+
+FR-17  SHOULD  View an appointment
+  The professional can open one appointment and see the patient, date and
+  time, status, reason and the patient's allergies, plus every prescription
+  and recommendation given at it.
+  Test: Open a completed appointment with one prescription and one
+  recommendation. Both are shown with the appointment's details.
+
+
+4. Prescriptions and recommendations
+------------------------------------
+
+FR-18  MUST  Add a prescription after an appointment
+  Prescriptions can only be added to a completed appointment. The
+  professional enters:
+  - medicine (required)
+  - dose, like 500 mg (required)
+  - how often, like 3 times a day (required)
+  - how long, like 7 days (required)
+  - notes (optional, up to 500 characters)
+  Each prescription gets an ID like RX-0001 and starts as "active". The
+  patient's allergies are shown while prescribing, as a reminder.
+  Test: On a completed appointment, add Ibuprofen 200 mg, twice a day,
+  7 days. It appears as RX-0001, "active". Trying the same on a booked
+  appointment gives a message and adds nothing.
+
+FR-19  MUST  Allergy warning
+  If the medicine looks like one of the patient's allergies, the app shows a
+  warning naming the allergy and only adds the prescription if the
+  professional confirms. It counts as a match when:
+  - the allergy's name is inside the medicine's name ("Penicillin" and
+    "Penicillin V"), or
+  - they share a word of 4 or more letters, ignoring a plural "s"
+    ("Peanuts" and "Peanut oil")
+  Test: For a patient allergic to Penicillin, prescribe "Penicillin V" and
+  answer "no": nothing is added and "Prescription not added." shows. Do it
+  again and answer "yes": it is added.
+
+FR-20  MUST  Add a recommendation after an appointment
+  The professional can add written advice to a completed appointment, like
+  "Rest for 3 days and drink plenty of water". It is required and can be up
+  to 1000 characters. Each gets an ID like REC-0001.
+  Test: Add a recommendation to a completed appointment. It shows on that
+  appointment. An empty recommendation gives a message.
+
+FR-21  MUST  List prescriptions
+  The professional can see prescriptions with their medicine, dose, how
+  often, how long and status, active ones first.
+  - The text version lists one chosen patient's prescriptions, with notes
+    and, for stopped ones, when and why they were stopped.
+  - The window version lists every prescription, with a drop-down to show
+    just one patient's. Stopped ones are grey.
+  Test: With one active and one stopped prescription, the active one is
+  listed first.
+
+FR-22  SHOULD  View a prescription's details
+  In the window version, the professional can open one prescription and
+  see all of it: patient, allergies, medicine, dose, how often, how long,
+  notes, the appointment it came from and, if stopped, when and why.
+  Test: Open RX-0001. Every detail above is shown, and "View appointment"
+  opens its appointment.
+
+FR-23  MUST  Stop a prescription
+  The professional can stop an active prescription, with an optional reason
+  (up to 500 characters), after confirming. It stays on record, marked
+  "stopped" with today's date and the reason. A prescription that is already
+  stopped cannot be stopped again.
+  Test: Stop RX-0001 with the reason "Rash" and confirm. It shows
+  "stopped", today's date and "Rash". Trying to stop it again gives a
+  message.
+
+
+5. Saving and loading
+---------------------
+
+FR-24  MUST  Save automatically
+  Every change (new account, patient, edit, booking, cancellation,
+  completion, prescription, recommendation or stop) is saved to the data
+  file straight away. There is no separate "Save" step to forget.
+  Test: Add a patient, close the app without doing anything else, and open
+  it again. The patient is still there.
+
+FR-25  MUST  Load on start-up
+  When the app starts, it loads everything from the data file. If the file
+  does not exist yet, the app starts empty.
+  Test: Start the app with no data file. It opens normally. Start it again
+  after adding data: the data is there.
+
+FR-26  MUST  A damaged data file is not overwritten
+  If the data file is damaged or not in the expected form, the app shows a
+  message, does not open, and leaves the file exactly as it was so it can be
+  fixed.
+  Test: Put random text in meditrack_data.json and start the app. A message
+  explains the problem and the file is unchanged.
+
+FR-27  SHOULD  Older data files still open
+  Data files saved by earlier versions of MediTrack still open. Missing parts
+  start empty (for example, patients from an older file start with no
+  allergies), and the file is updated the next time something is saved.
+  Test: Open a data file from an earlier version. The accounts and patients
+  in it are there.
+
+
+6. Using the app
+----------------
+
+FR-28  MUST  Text version menus
+  The text version opens on a menu with 1. Sign up, 2. Sign in and 0. Exit.
+  After signing in it shows the summary (FR-07) and a numbered menu:
+    1 Add a patient            7 Mark an appointment as completed
+    2 List my patients         8 Add a prescription
+    3 Edit a patient           9 Add a recommendation
+    4 Book an appointment     10 List a patient's prescriptions
+    5 List my appointments    11 Stop a prescription
+    6 Cancel an appointment   12 View an appointment
+                               0 Sign out
+  A number that is not on the menu gives a message and shows the menu again.
+  Test: Type 99 at the menu. A message asks for a number from 0 to 12.
+
+FR-29  SHOULD  Go back at any question (text version)
+  Typing "cancel" at any question stops what the user is doing and goes back
+  to the menu without saving anything.
+  Test: Start adding a patient and type "cancel" at the date of birth. The
+  menu shows again and no patient is added.
+
+FR-30  MUST  Window version screens
+  The window version has the same features as the text version, on these
+  screens: sign in, sign up, home, patients, patient form, appointments,
+  booking form, appointment details, prescriptions, prescription details,
+  prescription form and recommendation form. Only one screen shows at a
+  time, and each has a way back.
+  Test: From the home screen, open each of Patients, Appointments and
+  Prescriptions and come back using the back link.
+
+FR-31  SHOULD  Window version shortcuts
+  - Pressing Enter in a form presses that screen's main button.
+  - Double-clicking a row opens it (a patient opens for editing, an
+    appointment or prescription opens its details, a recommendation shows
+    its full text).
+  - Buttons that need a row chosen (like "Edit selected") give a message if
+    no row is chosen.
+  Test: Type an email and password and press Enter: the user is signed in.
+  Press "Edit selected" with nothing chosen: a message asks to choose a
+  patient.
+
+FR-32  SHOULD  Status line (window version)
+  A line at the bottom of the window always says what just happened, like
+  "Added patient Ada Obi (PAT-0001)." or "Not cancelled."
+  Test: Add a patient. The bottom line confirms it.
+
+FR-33  COULD  Empty-list messages
+  When a list is empty, the app says so and suggests what to do next, like
+  "No appointments yet. Book one to get started."
+  Test: Open the appointments screen with none booked. The message shows.
+
+
+=====================================================================
+PART 2 - NON-FUNCTIONAL REQUIREMENTS
+=====================================================================
+
+1. Security and privacy
+-----------------------
+
+NFR-01  MUST  Passwords are never stored
+  Passwords are never saved as typed. Only a scrambled version (a "hash",
+  mixed with a random value called a "salt") is saved, which cannot be
+  turned back into the password.
+  Test: Sign up, then open meditrack_data.json in a text editor. The
+  password does not appear anywhere in it.
+
+NFR-02  MUST  Passwords are hidden while typing
+  Passwords do not appear on screen as they are typed. The window version
+  shows dots; the text version shows nothing.
+  Test: Type a password in either version. It cannot be read on screen.
+
+NFR-03  MUST  The data file is private to the computer's user
+  The data file can only be read by the person logged in to the computer,
+  not by other users of the same computer.
+  Test: On macOS or Linux, the file's permissions show only the owner can
+  read and write it.
+
+NFR-04  MUST  Made-up data only
+  The data file is not encrypted, so the app must only be used with made-up
+  records, never real patient information. This is stated in the README.
+  Test: The README's limitations section says to use made-up records only.
+
+NFR-05  MUST  Works offline
+  The app never uses the internet. All data stays in the local JSON file.
+  Test: Turn off the internet. Every feature still works.
+
+
+2. Reliability
+--------------
+
+NFR-06  MUST  Saving never leaves a half-written file
+  If saving is interrupted (for example the computer loses power), the data
+  file is either the old version or the new version, never a broken mix.
+  If saving fails, the user is told.
+  Test: Make the data folder read-only and add a patient. A message says the
+  save failed, and no stray temporary file is left behind.
+
+NFR-07  MUST  Wrong input never crashes the app
+  Any mistake the user types gives a clear message and lets them try again.
+  The app does not close or show a technical error.
+  Test: Type letters where a date is expected, and leave required boxes
+  empty. Each time a friendly message shows and the app keeps running.
+
+NFR-08  MUST  Records are kept, not deleted
+  Cancelled appointments and stopped prescriptions stay on record with their
+  status, so the patient's history is complete.
+  Test: Cancel an appointment and stop a prescription. Both still appear in
+  their lists, marked "cancelled" and "stopped".
+
+NFR-09  SHOULD  IDs are never reused
+  Every patient, appointment, prescription and recommendation keeps its ID
+  for good, and IDs carry on counting after the app is closed and opened.
+  A rejected entry does not use up an ID.
+  Test: Add PAT-0001, close and reopen the app, add another patient. It is
+  PAT-0002.
+
+
+3. Ease of use
+--------------
+
+NFR-10  MUST  Clear messages
+  Every error message says what is wrong and how to fix it, in plain words,
+  with an example where useful, like "Date of birth must look like
+  1990-04-23 (year-month-day)."
+  Test: Each error in FR-02, FR-09 and FR-13 tells the user what to type.
+
+NFR-11  MUST  Confirmation before changes that can't be undone
+  Cancelling an appointment, stopping a prescription, and prescribing a
+  medicine that matches an allergy all ask "are you sure?" first.
+  Answering "no" changes nothing.
+  Test: Answer "no" to each question. Nothing changes and the app says so.
+
+NFR-12  SHOULD  Consistent look (window version)
+  The window version uses one dark look on every screen: a card in the
+  middle of the window, light text, one main (light) button per screen and
+  blue links. Colours and fonts are set in one place at the top of gui.py.
+  Test: Open every screen. They all share the same colours and layout.
+
+NFR-13  SHOULD  Both versions behave the same
+  The text and window versions follow the same rules and give the same
+  messages, because they share one core file (meditrack_core.py).
+  Test: Try the same mistake in both versions (for example a past
+  appointment time). Both refuse it with the same message.
+
+NFR-14  SHOULD  Readable dates and times
+  Dates and times are shown in a friendly form, like
+  "Mon 05 Jan 2099 at 10:00", even though they are typed as 2099-01-05 10:00.
+  Test: Book an appointment. The list shows the day name and "at".
+
+
+4. Performance
+--------------
+
+NFR-15  SHOULD  Quick to respond
+  Every action (except signing up and signing in, which take about a second
+  on purpose to slow down password guessing) finishes in under one second
+  with a few hundred records.
+  Test: With 200 patients and 500 appointments, open each list and add a
+  record. Each responds in under a second.
+
+=====================================================================
+PART 3 - KNOWN LIMITS (NOT DONE YET)
+=====================================================================
+
+These are known gaps, listed so nobody expects them:
+- No password reset: a forgotten password can't be recovered or changed.
+- Accounts can't be edited or deleted, and patients can't be deleted.
+- Appointments can't be moved to a new time (cancel and book again).
+- Appointments have no length: only exactly the same time counts as a
+  clash, so 14:00 and 14:15 can both be booked.
+- Prescriptions and recommendations can't be edited or deleted. To change a
+  prescription, stop it and add a new one.
+- The allergy warning only compares names. It doesn't know drug families,
+  so an allergy to penicillin gives no warning for amoxicillin. The
+  professional must always check allergies themselves.
+- The data file is not encrypted (see NFR-04).
