@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -233,6 +234,102 @@ class PrescriptionTests(unittest.TestCase):
             self.tracker.add_recommendation(self.kim.id, "APT-0001", "")
 
 
+# ----- Medical history documents -----
+
+class MedicalHistoryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = directory.name
+        self.tracker = MediTrack()
+        self.kim = self.tracker.create_account("Dr Kim Park", "GP", EMAIL, PASSWORD)
+        self.sam = self.tracker.create_account("Dr Sam Roy", "GP", "sam@example.com", PASSWORD)
+        self.tracker.add_patient(self.kim.id, "Ada Obi", "1990-04-23")
+
+    # Writes a file in the temporary folder and returns its path.
+    def make_file(self, name, content=b"%PDF-1.4 test"):
+        path = os.path.join(self.folder, name)
+        with open(path, "wb") as file:
+            file.write(content)
+        return path
+
+    # A PDF is copied into medical_history/ and listed for the patient.
+    def test_add_document(self):
+        source = self.make_file("Discharge letter.pdf")
+        document = self.tracker.add_medical_document(
+            self.kim.id, "PAT-0001", source, "", self.folder, today=date(2026, 12, 5)
+        )
+        self.assertEqual(document.id, "DOC-0001")
+        self.assertEqual(document.title, "Discharge letter")
+        self.assertEqual(document.added_on, "2026-12-05")
+        copy = self.tracker.medical_document_path(self.kim.id, "DOC-0001", self.folder)
+        self.assertEqual(copy, os.path.join(self.folder, "medical_history", "DOC-0001.pdf"))
+        with open(copy, "rb") as file:
+            self.assertEqual(file.read(), b"%PDF-1.4 test")
+        self.assertEqual(
+            self.tracker.list_medical_documents(self.kim.id, "PAT-0001"), [document]
+        )
+
+    # Wrong, fake, empty, too-big and missing files are refused, and no ID is used up.
+    def test_bad_files_are_refused(self):
+        bad = [
+            "",
+            os.path.join(self.folder, "nothing.pdf"),
+            self.make_file("notes.txt", b"hello"),
+            self.make_file("renamed.pdf", b"PK\x03\x04 really a zip"),
+            self.make_file("empty.pdf", b""),
+        ]
+        for path in bad:
+            with self.assertRaises(ValidationError):
+                self.tracker.add_medical_document(self.kim.id, "PAT-0001", path, "", self.folder)
+        with mock.patch.object(core, "DOCUMENT_MAX_BYTES", 5):
+            with self.assertRaises(ValidationError):
+                self.tracker.add_medical_document(
+                    self.kim.id, "PAT-0001", self.make_file("big.pdf"), "", self.folder
+                )
+        self.assertEqual(self.tracker.documents, {})
+        document = self.tracker.add_medical_document(
+            self.kim.id, "PAT-0001", self.make_file("ok.pdf"), "", self.folder
+        )
+        self.assertEqual(document.id, "DOC-0001")
+
+    # Another professional can't add to, list or open this patient's history.
+    def test_other_professionals_cannot_see_documents(self):
+        self.tracker.add_medical_document(
+            self.kim.id, "PAT-0001", self.make_file("a.pdf"), "", self.folder
+        )
+        with self.assertRaises(NotFoundError):
+            self.tracker.list_medical_documents(self.sam.id, "PAT-0001")
+        with self.assertRaises(NotFoundError):
+            self.tracker.medical_document_path(self.sam.id, "DOC-0001", self.folder)
+
+    # Documents are saved and loaded with everything else; a missing copy
+    # is reported clearly when opened.
+    def test_save_load_and_missing_copy(self):
+        self.tracker.add_medical_document(
+            self.kim.id, "PAT-0001", self.make_file("a.pdf"), "Old notes", self.folder
+        )
+        path = os.path.join(self.folder, "data.json")
+        self.tracker.save(path)
+        loaded = MediTrack.load(path)
+        self.assertEqual(loaded.documents, self.tracker.documents)
+        os.remove(os.path.join(self.folder, "medical_history", "DOC-0001.pdf"))
+        with self.assertRaises(NotFoundError):
+            loaded.medical_document_path(self.kim.id, "DOC-0001", self.folder)
+
+    # A data file from before medical history (version 6) still opens.
+    def test_version_6_file_still_opens(self):
+        path = os.path.join(self.folder, "data.json")
+        self.tracker.save(path)
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+        data["version"] = 6
+        del data["medical_documents"]
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(data, file)
+        self.assertEqual(MediTrack.load(path).documents, {})
+
+
 # ----- Saving and loading -----
 
 class StorageTests(unittest.TestCase):
@@ -437,6 +534,36 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.app.current_screen, "patients")
         self.assertEqual(self.app.patient_table.get_children(), ("PAT-0001",))
         self.assertIn("PAT-0001", MediTrack.load(self.path).patients)
+
+    # Choose a patient, open their medical history, add a PDF and open it.
+    def test_add_and_open_medical_history(self):
+        self.sign_up()
+        self.add_patient()
+        source = os.path.join(os.path.dirname(self.path), "scan.pdf")
+        with open(source, "wb") as file:
+            file.write(b"%PDF-1.4 test")
+
+        self.app.patient_table.selection_set("PAT-0001")
+        self.app.history_of_selected_patient()
+        self.assertEqual(self.app.current_screen, "medical history")
+        self.app.show_add_document()
+        self.app.save_document()  # No file chosen yet.
+        self.assertEqual(self.showerror.call_args[0][1], "Choose a file first.")
+
+        with mock.patch.object(self.gui.filedialog, "askopenfilename", return_value=source):
+            self.app.choose_document_file()
+        self.assertEqual(self.app.chosen_file_text.get(), "scan.pdf")
+        self.set_fields(document_title="Blood test results")
+        self.app.save_document()
+        self.assertEqual(self.app.current_screen, "medical history")
+        self.assertEqual(self.app.document_table.get_children(), ("DOC-0001",))
+        self.assertIn("DOC-0001", MediTrack.load(self.path).documents)
+
+        with mock.patch.object(self.gui, "open_file") as open_file:
+            self.app.open_selected_document()
+        open_file.assert_called_once_with(
+            os.path.join(os.path.dirname(self.path), "medical_history", "DOC-0001.pdf")
+        )
 
     # Typing in the search box narrows the table; Esc shows everyone again.
     def test_search_patients(self):

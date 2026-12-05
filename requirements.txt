@@ -169,6 +169,25 @@ FR-34  SHOULD  Search patients (window version)
   "PAT-0001": only Ada shows. Type "nobody": the list is empty and a
   "No patients match" message shows. Press Esc: both patients show again.
 
+FR-35  SHOULD  Medical history documents (window version)
+  The professional chooses a patient and presses Medical history to see
+  that patient's documents (ID like DOC-0001, title, file name and the
+  date added). From there they can:
+  - add a document: choose a PDF or Word file (.pdf, .doc or .docx, up to
+    20 MB) from the computer and give it an optional title. Without a
+    title, the file's name is used. A copy of the file is kept in the
+    medical_history folder next to the data file, so the original can be
+    moved or deleted afterwards.
+  - open a document in the computer's usual app (for example Preview for
+    a PDF on a Mac), with Open or by double-clicking it.
+  A file is refused, with a clear message, if none was chosen, it is not
+  a PDF or Word file (including a file that was only renamed to .pdf), it
+  is empty, or it is over 20 MB. If a document's copy has been moved or
+  deleted, opening it says so and shows where it should be.
+  Test: Choose Ada, press Medical history, add a PDF titled "Blood test
+  results". It shows as DOC-0001 and opens in the PDF viewer. Try a .txt
+  file and a .txt file renamed to .pdf: both are refused.
+
 
 3. Appointments
 ---------------
@@ -394,7 +413,8 @@ NFR-02  MUST  Passwords are hidden while typing
 
 NFR-03  MUST  The data file is private to the computer's user
   The data file can only be read by the person logged in to the computer,
-  not by other users of the same computer.
+  not by other users of the same computer. The same goes for the
+  medical_history folder and the document copies in it (FR-35).
   Test: On macOS or Linux, the file's permissions show only the owner can
   read and write it.
 
@@ -489,6 +509,8 @@ These are known gaps, listed so nobody expects them:
 - No password reset: a forgotten password can't be recovered or changed.
 - Accounts can't be edited or deleted, and patients can't be deleted.
 - Appointments can't be moved to a new time (cancel and book again).
+- Medical history documents (FR-35) are only in the window version, and
+  can't be renamed or removed once added.
 - Patient search (FR-34) is only in the window version. It searches names
   and IDs, not phone numbers or allergies.
 - Appointments have no length: only exactly the same time counts as a

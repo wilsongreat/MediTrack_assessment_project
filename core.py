@@ -6,13 +6,14 @@ import json
 import os
 import re
 import secrets
+import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime
 
 # ----- Settings -----
 
-FILE_VERSION = 6
+FILE_VERSION = 7
 OLDEST_FILE_VERSION =  2 
 PASSWORD_MIN_LENGTH = 10
 PASSWORD_MAX_LENGTH = 128
@@ -49,8 +50,20 @@ ACTIVE = "active"
 STOPPED = "stopped"
 PRESCRIPTION_STATUSES = [ACTIVE, STOPPED]
 
-NOTES_MAX_LENGTH = 500  
+NOTES_MAX_LENGTH = 500
 RECOMMENDATION_MAX_LENGTH = 1000
+
+# Medical history documents. Each kind of file allowed, and the first bytes
+# a real file of that kind starts with, so a renamed file is caught.
+DOCUMENT_TYPES = {
+    ".pdf": b"%PDF-",
+    ".docx": b"PK\x03\x04",
+    ".doc": b"\xd0\xcf\x11\xe0",
+}
+DOCUMENT_MAX_BYTES = 20 * 1024 * 1024  # 20 MB
+DOCUMENT_TITLE_MAX_LENGTH = 100
+# Copies of the documents are kept in this folder, next to the data file.
+DOCUMENTS_FOLDER = "medical_history"
 
 
 # ----- Errors -----
@@ -304,6 +317,25 @@ class Recommendation:
     appointment_id: str
     text: str
 
+
+# A medical history document (like a PDF from another hospital) for a patient.
+# The file itself is copied to medical_history/<id><extension>, like
+# medical_history/DOC-0001.pdf, next to the data file.
+@dataclass
+class MedicalDocument:
+    id: str
+    professional_id: str
+    patient_id: str
+    title: str  # like "Discharge letter, March 2024"
+    file_name: str  # the name the file had when it was added
+    added_on: str  # year-month-day
+
+    # Where the copy is kept, relative to the data file's folder. It is
+    # always worked out from the ID, never read from the data file.
+    def stored_as(self):
+        extension = os.path.splitext(self.file_name)[1].lower()
+        return os.path.join(DOCUMENTS_FOLDER, f"{self.id}{extension}")
+
 # ----- The tracker -----
 
 
@@ -318,11 +350,13 @@ class MediTrack:
         self.appointments = {}
         self.prescriptions = {}
         self.recommendations = {}
+        self.documents = {}
         self.last_professional_number = 0
         self.last_patient_number = 0
         self.last_appointment_number = 0
         self.last_prescription_number = 0
         self.last_recommendation_number = 0
+        self.last_document_number = 0
 
     # Finds a professional by ID
     def get_professional(self, professional_id):
@@ -462,7 +496,7 @@ class MediTrack:
 
     # ----- Appointments -----
 
-    # Makes the next appointment ID: APT-0001, then APT-0002, and so on.
+    # Makes the next appointment ID.
     def new_appointment_id(self):
         self.last_appointment_number = self.last_appointment_number + 1
         return f"APT-{self.last_appointment_number:04d}"
@@ -548,7 +582,7 @@ class MediTrack:
         self.last_prescription_number = self.last_prescription_number + 1
         return f"RX-{self.last_prescription_number:04d}"
 
-    # Makes the next recommendation ID: REC-0001.
+    # Makes the next recommendation ID.
     def new_recommendation_id(self):
         self.last_recommendation_number = self.last_recommendation_number + 1
         return f"REC-{self.last_recommendation_number:04d}"
@@ -676,6 +710,96 @@ class MediTrack:
                 result.append(recommendation)
         return result
 
+    # ----- Medical history documents -----
+
+    # Checks a file can be added as medical history: it exists, is one of
+    # the allowed kinds (and really is, not just renamed), is not empty and
+    # is not too big. Returns its extension, like ".pdf".
+    def check_document_file(self, source_path):
+        if str(source_path).strip() == "":
+            raise ValidationError("Choose a file first.")
+        if not os.path.isfile(source_path):
+            raise ValidationError("That file could not be found.")
+        extension = os.path.splitext(source_path)[1].lower()
+        if extension not in DOCUMENT_TYPES:
+            raise ValidationError("Only PDF and Word documents (.pdf, .doc, .docx) can be added.")
+        size = os.path.getsize(source_path)
+        if size == 0:
+            raise ValidationError("That file is empty.")
+        if size > DOCUMENT_MAX_BYTES:
+            limit = DOCUMENT_MAX_BYTES // (1024 * 1024)
+            raise ValidationError(f"That file is too big. The limit is {limit} MB.")
+        try:
+            with open(source_path, "rb") as file:
+                start = file.read(len(DOCUMENT_TYPES[extension]))
+        except OSError as error:
+            raise ValidationError(f"That file could not be read: {error}") from error
+        if start != DOCUMENT_TYPES[extension]:
+            raise ValidationError(
+                f"That file doesn't look like a real {extension[1:].upper()} file."
+            )
+        return extension
+
+    # Copies a file into the medical_history folder (inside data_folder,
+    # the folder that holds the data file) and adds it to the patient's
+    # medical history. The title is optional; without one, the file's name
+    # is used. Returns the new MedicalDocument.
+    def add_medical_document(self, professional_id, patient_id, source_path, title,
+                             data_folder, today=None):
+        if today is None:
+            today = date.today()
+        patient = self.get_patient(professional_id, patient_id)
+        self.check_document_file(source_path)
+        file_name = os.path.basename(source_path)
+        clean_title = parse_optional_text(title, "Title", DOCUMENT_TITLE_MAX_LENGTH)
+        if clean_title == "":
+            clean_title = os.path.splitext(file_name)[0][:DOCUMENT_TITLE_MAX_LENGTH]
+
+        document = MedicalDocument(
+            f"DOC-{self.last_document_number + 1:04d}", patient.professional_id,
+            patient.id, clean_title, file_name, today.isoformat(),
+        )
+        copy_path = os.path.join(data_folder, document.stored_as())
+        try:
+            # Only the computer's user can open the folder and the copies.
+            os.makedirs(os.path.dirname(copy_path), mode=0o700, exist_ok=True)
+            shutil.copyfile(source_path, copy_path)
+            os.chmod(copy_path, 0o600)
+        except OSError as error:
+            raise DataFileError(f"Could not copy the file: {error}") from error
+
+        self.last_document_number = self.last_document_number + 1
+        self.documents[document.id] = document
+        return document
+
+    # Finds one of this professional's documents by ID.
+    def get_medical_document(self, professional_id, document_id):
+        professional = self.get_professional(professional_id)
+        key = str(document_id).strip().upper()
+        if key not in self.documents or self.documents[key].professional_id != professional.id:
+            raise NotFoundError(f"You have no document '{document_id}'.")
+        return self.documents[key]
+
+    # Returns a list of one patient's documents, in the order they were added.
+    def list_medical_documents(self, professional_id, patient_id):
+        patient = self.get_patient(professional_id, patient_id)
+        result = []
+        for document in self.documents.values():
+            if document.patient_id == patient.id:
+                result.append(document)
+        return result
+
+    # Returns the full path of a document's copy, or raises NotFoundError
+    # if the copy has been moved or deleted.
+    def medical_document_path(self, professional_id, document_id, data_folder):
+        document = self.get_medical_document(professional_id, document_id)
+        path = os.path.join(data_folder, document.stored_as())
+        if not os.path.isfile(path):
+            raise NotFoundError(
+                f"The file for {document.id} is missing. It should be at {path}."
+            )
+        return path
+
 
     # ----- Saving and loading -----
 
@@ -699,6 +823,9 @@ class MediTrack:
         recommendations = []
         for recommendation in self.recommendations.values():
             recommendations.append(vars(recommendation))
+        documents = []
+        for document in self.documents.values():
+            documents.append(vars(document))
         data = {
             "version": FILE_VERSION,
             "professionals": professionals,
@@ -707,6 +834,7 @@ class MediTrack:
             "appointments": appointments,
             "prescriptions": prescriptions,
             "recommendations": recommendations,
+            "medical_documents": documents,
         }
 
         folder = os.path.dirname(os.path.abspath(path))
@@ -757,6 +885,9 @@ class MediTrack:
                 tracker.load_prescription(item)
             for item in data["recommendations"]:
                 tracker.load_recommendation(item)
+        if version >= 7:
+            for item in data["medical_documents"]:
+                tracker.load_medical_document(item)
         return tracker
 
     # Checks one professional from the file and adds it.
@@ -900,3 +1031,25 @@ class MediTrack:
         )
         if int(number) > self.last_recommendation_number:
             self.last_recommendation_number = int(number)
+
+    # Checks one medical history document from the file and adds it. Only
+    # the record is checked here; a missing copy is reported when opened.
+    def load_medical_document(self, item):
+        document_id = str(item["id"])
+        prefix, _, number = document_id.partition("-")
+        if prefix != "DOC" or not number.isdigit():
+            raise ValidationError(f"unexpected ID '{document_id}'")
+        if document_id in self.documents:
+            raise ValidationError(f"duplicate ID '{document_id}'")
+        patient = self.get_patient(item["professional_id"], item["patient_id"])
+        file_name = os.path.basename(str(item["file_name"]))
+        if os.path.splitext(file_name)[1].lower() not in DOCUMENT_TYPES:
+            raise ValidationError(f"{document_id} has an unsupported file '{file_name}'")
+        added_on = datetime.strptime(str(item["added_on"]), "%Y-%m-%d").date().isoformat()
+        self.documents[document_id] = MedicalDocument(
+            document_id, patient.professional_id, patient.id,
+            clean_text(item["title"], "Title", DOCUMENT_TITLE_MAX_LENGTH),
+            file_name, added_on,
+        )
+        if int(number) > self.last_document_number:
+            self.last_document_number = int(number)
