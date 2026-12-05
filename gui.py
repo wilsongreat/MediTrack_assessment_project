@@ -1,7 +1,9 @@
+import os
+import subprocess
 import sys
 import tkinter as tk
 from datetime import datetime
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from main import (
     DATA_FILE,
@@ -189,6 +191,16 @@ def join_date_and_time(date_text, time_text):
     return f"{date_text} {time_text}"
 
 
+# Opens a file in the computer's usual app for it.
+def open_file(path):
+    if sys.platform == "darwin":
+        subprocess.run(["open", path], check=True)
+    elif sys.platform.startswith("win"):
+        os.startfile(path)
+    else:
+        subprocess.run(["xdg-open", path], check=True)
+
+
 def describe_status(appointment, now):
     if appointment.status == BOOKED and to_datetime(appointment.when) <= now:
         return "booked, ready to complete"
@@ -222,6 +234,11 @@ class MediTrackApp(ttk.Frame):
         # "appointment" (the appointment details) or "prescriptions" (the list).
         self.prescription_back_to = "prescriptions"
         self.form_back_to = "prescriptions"
+        # The patient whose medical history is open, and the file chosen to add.
+        self.history_patient_id = None
+        self.chosen_document_path = ""
+        # Copies of documents are kept next to the data file.
+        self.data_folder = os.path.dirname(os.path.abspath(path))
         self.pack(fill="both", expand=True)
 
 
@@ -251,6 +268,8 @@ class MediTrackApp(ttk.Frame):
         self.prescription_details_screen = self.build_prescription_details_screen()
         self.prescription_form_screen = self.build_prescription_form_screen()
         self.recommendation_form_screen = self.build_recommendation_form_screen()
+        self.history_screen = self.build_history_screen()
+        self.document_form_screen = self.build_document_form_screen()
 
         # Every screen, so show_screen can hide them all.
         self.all_screens = [
@@ -259,7 +278,8 @@ class MediTrackApp(ttk.Frame):
             self.appointments_screen, self.appointment_form_screen,
             self.appointment_details_screen, self.prescriptions_screen,
             self.prescription_details_screen, self.prescription_form_screen,
-            self.recommendation_form_screen,
+            self.recommendation_form_screen, self.history_screen,
+            self.document_form_screen,
         ]
 
         self.show_sign_in()
@@ -438,9 +458,83 @@ class MediTrackApp(ttk.Frame):
             command=self.edit_selected_patient,
         ).pack(side="left", padx=(PADDING, 0))
         ttk.Button(
+            buttons, text="Medical history", style="Secondary.TButton",
+            command=self.history_of_selected_patient,
+        ).pack(side="left", padx=(PADDING, 0))
+        ttk.Button(
             buttons, text="Back to home", style="Link.TButton",
             command=self.show_signed_in, cursor="hand2",
         ).pack(side="right")
+        return screen
+
+    # Builds the medical history screen: one patient's documents, then
+    # the buttons to add or open one.
+    def build_history_screen(self):
+        screen = ttk.Frame(self.middle)
+        self.history_subtitle = tk.StringVar()
+        row = self.add_changing_heading(
+            screen, tk.StringVar(value="Medical history"), self.history_subtitle
+        )
+        self.document_table, row = self.add_table(screen, row, [
+            ("id", "ID", 90, False),
+            ("title", "Title", 330, True),
+            ("file", "File", 220, True),
+            ("added", "Added on", 110, False),
+        ], height=8)
+        self.document_table.bind("<Double-1>", self.double_click_document)
+
+        self.no_documents_label = ttk.Label(
+            screen, text="No medical history yet.", style="Muted.TLabel"
+        )
+        self.no_documents_label.grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
+        row = row + 1
+
+        buttons = ttk.Frame(screen)
+        buttons.grid(row=row, column=0, sticky="ew", pady=(PADDING * 2, 0))
+        ttk.Button(
+            buttons, text="Add document", style="Primary.TButton",
+            command=self.show_add_document,
+        ).pack(side="left")
+        ttk.Button(
+            buttons, text="Open", style="Secondary.TButton",
+            command=self.open_selected_document,
+        ).pack(side="left", padx=(PADDING, 0))
+        ttk.Button(
+            buttons, text="Back to patients", style="Link.TButton",
+            command=self.back_to_patients, cursor="hand2",
+        ).pack(side="right")
+        return screen
+
+    # Builds the form for adding a document: a button to choose the file,
+    # the chosen file's name, and an optional title.
+    def build_document_form_screen(self):
+        screen = ttk.Frame(self.middle)
+        self.document_form_subtitle = tk.StringVar()
+        row = self.add_changing_heading(
+            screen, tk.StringVar(value="Add medical history"), self.document_form_subtitle
+        )
+        ttk.Label(screen, text="File", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", pady=(PADDING, 2)
+        )
+        file_line = ttk.Frame(screen)
+        file_line.grid(row=row + 1, column=0, sticky="ew")
+        ttk.Button(
+            file_line, text="Choose file", style="Secondary.TButton",
+            command=self.choose_document_file,
+        ).pack(side="left")
+        self.chosen_file_text = tk.StringVar()
+        ttk.Label(file_line, textvariable=self.chosen_file_text, style="Muted.TLabel").pack(
+            side="left", padx=(PADDING, 0)
+        )
+        ttk.Label(screen, text="PDF or Word document, up to 20 MB", style="Hint.TLabel").grid(
+            row=row + 2, column=0, sticky="w", pady=(2, 0)
+        )
+        row = row + 3
+        row = self.add_field(screen, row, "document_title", "Title (optional)")
+        row = self.add_main_button(screen, row, "Add document", self.save_document)
+        self.add_switch_line(
+            screen, row, "Changed your mind?", "Back to medical history", self.show_history
+        )
         return screen
 
     # Builds the patient form. The same form adds a new patient and edits
@@ -1376,6 +1470,95 @@ class MediTrackApp(ttk.Frame):
         else:
             self.show_prescriptions()
 
+    # ----- Medical history -----
+
+    # Runs when Medical history is pressed on the patients screen.
+    def history_of_selected_patient(self):
+        chosen = self.patient_table.selection()
+        if len(chosen) == 0:
+            self.show_error("Choose a patient in the list first.")
+            return
+        self.history_patient_id = chosen[0]
+        self.show_history()
+
+    # Shows the open patient's documents, oldest first.
+    def show_history(self):
+        patient = self.tracker.get_patient(self.user.id, self.history_patient_id)
+        self.history_subtitle.set(f"{patient.name} ({patient.id})")
+        for row_id in self.document_table.get_children():
+            self.document_table.delete(row_id)
+        documents = self.tracker.list_medical_documents(self.user.id, patient.id)
+        for document in documents:
+            values = (document.id, document.title, document.file_name, document.added_on)
+            self.document_table.insert("", "end", iid=document.id, values=values)
+        if len(documents) == 0:
+            self.no_documents_label.grid()
+        else:
+            self.no_documents_label.grid_remove()
+        self.show_screen(self.history_screen, "medical history")
+
+    # Goes back to the patients list, with this patient chosen.
+    def back_to_patients(self):
+        self.show_patients()
+        self.select_patient_row(self.history_patient_id)
+
+    # Shows the add-document form, empty.
+    def show_add_document(self):
+        patient = self.tracker.get_patient(self.user.id, self.history_patient_id)
+        self.document_form_subtitle.set(f"For {patient.name} ({patient.id})")
+        self.chosen_document_path = ""
+        self.chosen_file_text.set("No file chosen")
+        self.clear_fields(["document_title"])
+        self.show_screen(self.document_form_screen, "document form")
+
+    # Runs when Choose file is pressed. Opens the computer's file picker.
+    def choose_document_file(self):
+        path = filedialog.askopenfilename(
+            parent=self, title="Choose a medical history document",
+            filetypes=[("PDF or Word documents", "*.pdf *.doc *.docx")],
+        )
+        if not path:  # The picker was closed without choosing.
+            return
+        self.chosen_document_path = path
+        self.chosen_file_text.set(os.path.basename(path))
+
+    # Runs when Add document is pressed. Copies the file in and saves.
+    def save_document(self):
+        try:
+            document = self.tracker.add_medical_document(
+                self.user.id, self.history_patient_id, self.chosen_document_path,
+                self.fields["document_title"].get(), self.data_folder,
+            )
+            self.tracker.save(self.path)
+        except MediTrackError as error:
+            self.show_error(str(error))
+            return
+        self.status.set(f"Added {document.id}: {document.title}.")
+        self.show_history()
+        self.document_table.selection_set(document.id)
+        self.document_table.see(document.id)
+
+    # Runs when Open is pressed: opens the chosen document in the computer's
+    # usual app for that kind of file (like Preview for a PDF on a Mac).
+    def open_selected_document(self):
+        chosen = self.document_table.selection()
+        if len(chosen) == 0:
+            self.show_error("Choose a document in the list first.")
+            return
+        try:
+            path = self.tracker.medical_document_path(self.user.id, chosen[0], self.data_folder)
+            open_file(path)
+        except (MediTrackError, OSError) as error:
+            self.show_error(str(error))
+            return
+        self.status.set(f"Opened {chosen[0]}.")
+
+    # Runs when a document row is double-clicked.
+    def double_click_document(self, event):
+        if self.document_table.identify_row(event.y) == "":
+            return
+        self.open_selected_document()
+
     # Runs when Enter is pressed in any text box. It presses the main button
     # of the screen that is showing. Tkinter passes in an event we don't need.
     def press_enter(self, event):
@@ -1391,6 +1574,8 @@ class MediTrackApp(ttk.Frame):
             self.save_prescription()
         elif self.current_screen == "prescription details":
             self.stop_viewed_prescription()
+        elif self.current_screen == "document form":
+            self.save_document()
 
     # Empties the text boxes whose keys are given.
     def clear_fields(self, keys):
@@ -1673,6 +1858,8 @@ class MediTrackApp(ttk.Frame):
         self.editing_patient_id = None
         self.viewing_appointment_id = None
         self.viewing_prescription_id = None
+        self.history_patient_id = None
+        self.chosen_document_path = ""
         self.clear_fields(["patient_name", "patient_birth", "patient_phone", "patient_allergies"])
         self.clear_fields(["patient_search"])
         self.clear_fields([
@@ -1681,7 +1868,7 @@ class MediTrackApp(ttk.Frame):
         self.clear_fields([
             "prescription_appointment", "prescription_medicine", "prescription_dose",
             "prescription_frequency", "prescription_duration", "prescription_notes",
-            "recommendation_appointment", "stop_reason",
+            "recommendation_appointment", "stop_reason", "document_title",
         ])
         self.fields["prescription_filter"].set(ALL_PATIENTS)
         self.recommendation_box.delete("1.0", "end")
