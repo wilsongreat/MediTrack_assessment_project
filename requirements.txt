@@ -149,13 +149,34 @@ FR-11  MUST  Edit a patient
   details are unchanged. Editing without changing anything shows
   "No changes made."
 
+FR-34  SHOULD  Search patients (window version)
+  (Added after FR-33, so it has the next free number instead of moving
+  the requirements below it.)
+  The patients screen has a search box above the list. As the professional
+  types, the list shows only the patients whose name or ID contains what
+  was typed. The search:
+  - ignores upper and lower case and extra spaces, so "ada", "ADA OBI" and
+    "pat-0001" all find Ada Obi (PAT-0001)
+  - matches part of a name or ID, so "obi" or "0001" is enough
+  - only ever searches the signed-in professional's own patients (FR-06)
+  If none match, a short message says so, like 'No patients match "xyz".'
+  Pressing Esc in the box empties it
+  and shows every patient. The box starts empty each time Patients is
+  opened from the home screen. A patient chosen from the results can be
+  edited as usual; if their new details no longer match the search, the
+  search is emptied after saving so they stay in view.
+  Test: Add Ada Obi and Ben Cole. Type "ben": only Ben shows. Type
+  "PAT-0001": only Ada shows. Type "nobody": the list is empty and a
+  "No patients match" message shows. Press Esc: both patients show again.
+
 
 3. Appointments
 ---------------
 
 FR-12  MUST  Book an appointment
   The professional books an appointment by choosing one of their patients,
-  giving a date and time on the 24-hour clock, like 2026-11-30 14:30, and an
+  giving a date and time on the 24-hour clock, like 2026-11-30 14:30 (the
+  window version has separate Date and Time boxes), and an
   optional reason (up to 200 characters). Each appointment gets an ID like
   APT-0001 and starts with the status "booked".
   Test: Book Ada for a future date. It appears in the appointments list as
@@ -468,6 +489,8 @@ These are known gaps, listed so nobody expects them:
 - No password reset: a forgotten password can't be recovered or changed.
 - Accounts can't be edited or deleted, and patients can't be deleted.
 - Appointments can't be moved to a new time (cancel and book again).
+- Patient search (FR-34) is only in the window version. It searches names
+  and IDs, not phone numbers or allergies.
 - Appointments have no length: only exactly the same time counts as a
   clash, so 14:00 and 14:15 can both be booked.
 - Prescriptions and recommendations can't be edited or deleted. To change a

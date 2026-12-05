@@ -449,6 +449,17 @@ class MediTrack:
                 result.append(patient)
         return result
 
+    # Returns this professional's patients whose name or ID contains the
+    # search text, ignoring capitals and extra spaces. So "ada", "OBI" and
+    # "pat-0001" all find Ada Obi (PAT-0001). Empty text returns everyone.
+    def search_patients(self, professional_id, text):
+        search = " ".join(str(text).split()).lower()
+        result = []
+        for patient in self.list_patients(professional_id):
+            if search in patient.name.lower() or search in patient.id.lower():
+                result.append(patient)
+        return result
+
     # ----- Appointments -----
 
     # Makes the next appointment ID: APT-0001, then APT-0002, and so on.
