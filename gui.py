@@ -19,6 +19,7 @@ from core import (
     ConflictError,
     MediTrack,
     MediTrackError,
+    ValidationError,
     check_password,
     clean_text,
     parse_allergies,
@@ -166,6 +167,26 @@ def set_up_styles(root):
         arrowcolor=MUTED_COLOUR, bordercolor=CARD_BORDER,
         lightcolor=CARD_BORDER, darkcolor=CARD_BORDER,
     )
+
+
+# Checks the date and time boxes of the booking form separately, so each
+# gets its own clear message, then joins them into "2026-11-30 14:30".
+def join_date_and_time(date_text, time_text):
+    date_text = date_text.strip()
+    time_text = time_text.strip()
+    if date_text == "":
+        raise ValidationError("Date is required.")
+    try:
+        datetime.strptime(date_text, "%Y-%m-%d")
+    except ValueError:
+        raise ValidationError("Date must look like 2026-11-30.")
+    if time_text == "":
+        raise ValidationError("Time is required.")
+    try:
+        datetime.strptime(time_text, "%H:%M")
+    except ValueError:
+        raise ValidationError("Time must look like 14:30.")
+    return f"{date_text} {time_text}"
 
 
 def describe_status(appointment, now):
@@ -367,8 +388,16 @@ class MediTrackApp(ttk.Frame):
         self.patients_subtitle = tk.StringVar()
         row = self.add_changing_heading(screen, self.patients_title, self.patients_subtitle)
 
+        # The search box. The table updates on every key press.
+        row = self.add_field(
+            screen, row, "patient_search", "Search patients",
+            hint="Type a name or ID",
+        )
+        self.fields["patient_search"].trace_add("write", self.search_changed)
+        self.entries["patient_search"].bind("<Escape>", self.clear_patient_search)
+
         table_area = ttk.Frame(screen)
-        table_area.grid(row=row, column=0, sticky="ew")
+        table_area.grid(row=row, column=0, sticky="ew", pady=(PADDING, 0))
         columns = ("id", "name", "born", "phone", "allergies")
         self.patient_table = ttk.Treeview(
             table_area, columns=columns, show="headings", height=10, selectmode="browse"
@@ -392,9 +421,9 @@ class MediTrackApp(ttk.Frame):
         self.patient_table.bind("<Double-1>", self.double_click_patient)
         row = row + 1
 
+        self.no_patients_text = tk.StringVar()
         self.no_patients_label = ttk.Label(
-            screen, text="No patients yet. Add your first patient to get started.",
-            style="Muted.TLabel",
+            screen, textvariable=self.no_patients_text, style="Muted.TLabel"
         )
         self.no_patients_label.grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
         row = row + 1
@@ -412,11 +441,6 @@ class MediTrackApp(ttk.Frame):
             buttons, text="Back to home", style="Link.TButton",
             command=self.show_signed_in, cursor="hand2",
         ).pack(side="right")
-        row = row + 1
-
-        ttk.Label(
-            screen, text="Tip: double-click a patient to edit them.", style="Hint.TLabel"
-        ).grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
         return screen
 
     # Builds the patient form. The same form adds a new patient and edits
@@ -511,14 +535,6 @@ class MediTrackApp(ttk.Frame):
             buttons, text="Back to home", style="Link.TButton",
             command=self.show_signed_in, cursor="hand2",
         ).pack(side="right")
-        row = row + 1
-
-        ttk.Label(
-            screen,
-            text="Double-click an appointment to see its prescriptions and recommendations. "
-                 "It can be marked completed once its start time has passed.",
-            style="Hint.TLabel",
-        ).grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
         return screen
 
     # Builds the booking form: a drop-down list of patients, the date and
@@ -538,8 +554,10 @@ class MediTrackApp(ttk.Frame):
         self.patient_picker.grid(row=row + 1, column=0, sticky="ew")
         row = row + 2
         row = self.add_field(
-            screen, row, "appointment_when", "Date and time",
-            hint="Year-month-day hour:minute (24-hour clock), like 2026-11-30 14:30",
+            screen, row, "appointment_date", "Date", hint="Year-month-day, like 2026-11-30"
+        )
+        row = self.add_field(
+            screen, row, "appointment_time", "Time", hint="Hour:minute, like 14:30"
         )
         row = self.add_field(screen, row, "appointment_reason", "Reason (optional)")
         row = self.add_main_button(screen, row, "Book appointment", self.book_appointment)
@@ -645,12 +663,6 @@ class MediTrackApp(ttk.Frame):
         ], height=4)
         self.recommendation_table.bind("<Double-1>", self.double_click_recommendation)
 
-        ttk.Label(
-            screen, text="Double-click a prescription or recommendation to see all of it.",
-            style="Hint.TLabel",
-        ).grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
-        row = row + 1
-
         buttons = ttk.Frame(screen)
         buttons.grid(row=row, column=0, sticky="ew", pady=(PADDING * 2, 0))
         self.add_prescription_button = ttk.Button(
@@ -739,13 +751,6 @@ class MediTrackApp(ttk.Frame):
             buttons, text="Back to home", style="Link.TButton",
             command=self.show_signed_in, cursor="hand2",
         ).pack(side="right")
-        row = row + 1
-
-        ttk.Label(
-            screen,
-            text="Tip: double-click a prescription to see its details. Stopped ones are grey.",
-            style="Hint.TLabel",
-        ).grid(row=row, column=0, sticky="w", pady=(PADDING, 0))
         return screen
 
     # ----- Prescription details -----
@@ -879,30 +884,60 @@ class MediTrackApp(ttk.Frame):
         self.summary_lines[0].set(patient_count_text(self.tracker, self.user.id))
         self.summary_lines[1].set(next_appointment_text(self.tracker, self.user.id))
         self.summary_lines[2].set(active_prescription_text(self.tracker, self.user.id))
+        # Opening Patients from home starts with an empty search.
+        self.clear_fields(["patient_search"])
         self.show_screen(self.signed_in_screen, "signed in")
 
     # Shows the patients screen, with the table filled in again from the data.
     def show_patients(self):
         self.fill_patient_table()
         self.show_screen(self.patients_screen, "patients")
+        self.entries["patient_search"].focus_set()
 
-    # Empties the patient table, then adds one row per patient.
-    # If there are no patients, the table is hidden and a message shows instead.
+    # Runs on every change to the search box. Tkinter passes in three
+    # values we don't need.
+    def search_changed(self, *unused):
+        if self.user is not None:
+            self.fill_patient_table()
+
+    # Runs when Esc is pressed in the search box: empties it, which shows
+    # every patient again.
+    def clear_patient_search(self, event):
+        self.clear_fields(["patient_search"])
+
+    # Empties the patient table, then adds one row per patient that matches
+    # the search box (every patient when it is empty). If none show, a
+    # message explains why.
     def fill_patient_table(self):
         for row_id in self.patient_table.get_children():
             self.patient_table.delete(row_id)
-        patients = self.tracker.list_patients(self.user.id)
+        search = self.fields["patient_search"].get().strip()
+        patients = self.tracker.search_patients(self.user.id, search)
         for patient in patients:
             values = (
                 patient.id, patient.name, patient.date_of_birth,
                 describe_phone(patient.phone), describe_allergies(patient.allergies),
             )
             self.patient_table.insert("", "end", iid=patient.id, values=values)
+
         self.patients_subtitle.set(patient_count_text(self.tracker, self.user.id))
-        if len(patients) == 0:
-            self.no_patients_label.grid()
-        else:
+
+        if len(patients) > 0:
             self.no_patients_label.grid_remove()
+            return
+        if search == "":
+            self.no_patients_text.set("No patients yet. Add your first patient to get started.")
+        else:
+            self.no_patients_text.set(f"No patients match \"{search}\".")
+        self.no_patients_label.grid()
+
+    # Chooses a patient's row in the table and scrolls to it. If the search
+    # is hiding that patient, the search is cleared first.
+    def select_patient_row(self, patient_id):
+        if not self.patient_table.exists(patient_id):
+            self.clear_fields(["patient_search"])
+        self.patient_table.selection_set(patient_id)
+        self.patient_table.see(patient_id)
 
     # Shows the patient form, empty, ready to add a new patient.
     def show_add_patient(self):
@@ -996,7 +1031,9 @@ class MediTrackApp(ttk.Frame):
             self.patient_choices[label] = patient.id
             labels.append(label)
         self.patient_picker.configure(values=labels)
-        self.clear_fields(["appointment_patient", "appointment_when", "appointment_reason"])
+        self.clear_fields([
+            "appointment_patient", "appointment_date", "appointment_time", "appointment_reason",
+        ])
         self.show_screen(self.appointment_form_screen, "appointment form")
         self.patient_picker.focus_set()
 
@@ -1430,7 +1467,7 @@ class MediTrackApp(ttk.Frame):
                 if same_name and same_birthday and same_phone and same_allergies:
                     self.status.set("No changes made.")
                     self.show_patients()
-                    self.patient_table.selection_set(patient.id)
+                    self.select_patient_row(patient.id)
                     return
                 self.tracker.edit_patient(
                     self.user.id, patient.id, name, date_of_birth, phone, allergies
@@ -1442,8 +1479,7 @@ class MediTrackApp(ttk.Frame):
             return
         self.status.set(message)
         self.show_patients()
-        self.patient_table.selection_set(patient.id)
-        self.patient_table.see(patient.id)
+        self.select_patient_row(patient.id)
 
     # Runs when Book appointment is pressed. Checks the details
     def book_appointment(self):
@@ -1452,9 +1488,11 @@ class MediTrackApp(ttk.Frame):
             self.show_error("Choose a patient from the list.")
             return
         patient_id = self.patient_choices[choice]
-        when = self.fields["appointment_when"].get()
         reason = self.fields["appointment_reason"].get()
         try:
+            when = join_date_and_time(
+                self.fields["appointment_date"].get(), self.fields["appointment_time"].get()
+            )
             appointment = self.tracker.book_appointment(self.user.id, patient_id, when, reason)
             self.tracker.save(self.path)
         except MediTrackError as error:
@@ -1636,7 +1674,10 @@ class MediTrackApp(ttk.Frame):
         self.viewing_appointment_id = None
         self.viewing_prescription_id = None
         self.clear_fields(["patient_name", "patient_birth", "patient_phone", "patient_allergies"])
-        self.clear_fields(["appointment_patient", "appointment_when", "appointment_reason"])
+        self.clear_fields(["patient_search"])
+        self.clear_fields([
+            "appointment_patient", "appointment_date", "appointment_time", "appointment_reason",
+        ])
         self.clear_fields([
             "prescription_appointment", "prescription_medicine", "prescription_dose",
             "prescription_frequency", "prescription_duration", "prescription_notes",

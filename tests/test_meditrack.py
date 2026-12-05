@@ -118,6 +118,18 @@ class PatientTests(unittest.TestCase):
         with self.assertRaises(NotFoundError):
             self.tracker.get_patient(self.sam.id, "PAT-0001")
 
+    # Search finds patients by part of their name or ID, ignoring capitals,
+    # and never finds another professional's patients.
+    def test_search_patients(self):
+        ada = self.tracker.add_patient(self.kim.id, "Ada Obi", "1990-04-23")
+        ben = self.tracker.add_patient(self.kim.id, "Ben Adams", "1985-01-02")
+        self.tracker.add_patient(self.sam.id, "Ada Lovelace", "1980-12-10")
+        self.assertEqual(self.tracker.search_patients(self.kim.id, "ada"), [ada, ben])
+        self.assertEqual(self.tracker.search_patients(self.kim.id, "  OBI "), [ada])
+        self.assertEqual(self.tracker.search_patients(self.kim.id, "pat-0002"), [ben])
+        self.assertEqual(self.tracker.search_patients(self.kim.id, ""), [ada, ben])
+        self.assertEqual(self.tracker.search_patients(self.kim.id, "Lovelace"), [])
+
 
 # ----- Appointments -----
 
@@ -426,14 +438,59 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.app.patient_table.get_children(), ("PAT-0001",))
         self.assertIn("PAT-0001", MediTrack.load(self.path).patients)
 
+    # Typing in the search box narrows the table; Esc shows everyone again.
+    def test_search_patients(self):
+        self.sign_up()
+        self.add_patient()
+        self.app.tracker.add_patient("PRO-0001", "Ben Cole", "1985-01-02")
+        self.app.show_patients()
+        self.set_fields(patient_search="ben")
+        self.assertEqual(self.app.patient_table.get_children(), ("PAT-0002",))
+        self.set_fields(patient_search="PAT-0001")
+        self.assertEqual(self.app.patient_table.get_children(), ("PAT-0001",))
+        self.set_fields(patient_search="nobody")
+        self.assertEqual(self.app.patient_table.get_children(), ())
+        self.assertIn("No patients match", self.app.no_patients_text.get())
+        self.app.clear_patient_search(None)
+        self.assertEqual(len(self.app.patient_table.get_children()), 2)
+
+    # Saving a patient the search is hiding clears the search, so they show.
+    def test_edited_patient_shows_even_if_search_hides_them(self):
+        self.sign_up()
+        self.add_patient()
+        self.app.show_patients()
+        self.set_fields(patient_search="Ada")
+        self.app.show_edit_patient("PAT-0001")
+        self.set_fields(patient_name="Zoe Obi")
+        self.app.save_patient()
+        self.assertEqual(self.app.fields["patient_search"].get(), "")
+        self.assertEqual(self.app.patient_table.selection(), ("PAT-0001",))
+
+    # The date and time boxes each give their own message, and nothing is booked.
+    def test_booking_date_and_time_are_checked_separately(self):
+        self.sign_up()
+        self.add_patient()
+        self.app.show_book_appointment()
+        self.set_fields(appointment_patient="Ada Obi (PAT-0001)")
+        for date_text, time_text, message in [
+            ("", "10:00", "Date is required."),
+            ("05/01/2099", "10:00", "Date must look like 2026-11-30."),
+            ("2099-01-05", "", "Time is required."),
+            ("2099-01-05", "10am", "Time must look like 14:30."),
+        ]:
+            self.set_fields(appointment_date=date_text, appointment_time=time_text)
+            self.app.book_appointment()
+            self.assertEqual(self.showerror.call_args[0][1], message)
+        self.assertEqual(self.app.tracker.appointments, {})
+
     # Book an appointment, then cancel it after saying yes.
     def test_book_and_cancel_appointment(self):
         self.sign_up()
         self.add_patient()
         self.app.show_book_appointment()
         self.set_fields(
-            appointment_patient="Ada Obi (PAT-0001)", appointment_when="2099-01-05 10:00",
-            appointment_reason="Check-up",
+            appointment_patient="Ada Obi (PAT-0001)", appointment_date="2099-01-05",
+            appointment_time="10:00", appointment_reason="Check-up",
         )
         self.app.book_appointment()
         self.assertEqual(self.app.appointment_table.get_children(), ("APT-0001",))
