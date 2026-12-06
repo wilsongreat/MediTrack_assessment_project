@@ -230,6 +230,24 @@ def parse_optional_text(value, label, max_length):
     return text
 
 
+# Checks how often a medicine is taken. A number on its own, like "3",
+# becomes "3 times daily". Anything else is kept as it was typed.
+def parse_frequency(value):
+    text = clean_text(value, "How often")
+    if re.fullmatch(r"[0-9]{1,3}", text):
+        return f"{text} time daily" if int(text) == 1 else f"{text} times daily"
+    return text
+
+
+# Checks how long a medicine is taken for. A number on its own, like "7",
+# becomes "7 days". Anything else is kept as it was typed.
+def parse_duration(value):
+    text = clean_text(value, "How long")
+    if re.fullmatch(r"[0-9]{1,3}", text):
+        return f"{text} day" if int(text) == 1 else f"{text} days"
+    return text
+
+
 def name_words(text):
     words = []
     for word in re.split(r"[^a-z]+", str(text).lower()):
@@ -621,8 +639,8 @@ class MediTrack:
         patient = self.get_patient(professional_id, appointment.patient_id)
         clean_medicine = clean_text(medicine, "Medicine")
         clean_dose = clean_text(dose, "Dose")
-        clean_frequency = clean_text(frequency, "How often")
-        clean_duration = clean_text(duration, "How long")
+        clean_frequency = parse_frequency(frequency)
+        clean_duration = parse_duration(duration)
         clean_notes = parse_optional_text(notes, "Notes", NOTES_MAX_LENGTH)
         matches = self.allergy_matches(patient, clean_medicine)
         if len(matches) > 0 and not allow_allergy:
@@ -998,8 +1016,8 @@ class MediTrack:
             appointment.id,
             clean_text(item["medicine"], "Medicine"),
             clean_text(item["dose"], "Dose"),
-            clean_text(item["frequency"], "How often"),
-            clean_text(item["duration"], "How long"),
+            parse_frequency(item["frequency"]),
+            parse_duration(item["duration"]),
             parse_optional_text(item["notes"], "Notes", NOTES_MAX_LENGTH),
             status,
             stopped_on,

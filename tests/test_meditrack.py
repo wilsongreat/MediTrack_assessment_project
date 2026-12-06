@@ -207,6 +207,27 @@ class PrescriptionTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.prescribe(appointment_id="APT-0002")
 
+    # A number on its own gets its units, and older saved records get them on loading.
+    def test_plain_numbers_get_units(self):
+        prescription = self.tracker.add_prescription(
+            self.kim.id, "APT-0001", "Ibuprofen", "200 mg", "3", "7"
+        )
+        self.assertEqual(prescription.frequency, "3 times daily")
+        self.assertEqual(prescription.duration, "7 days")
+        self.assertEqual(core.parse_frequency("1"), "1 time daily")
+        self.assertEqual(core.parse_duration("1"), "1 day")
+        self.assertEqual(core.parse_frequency("Twice a day"), "Twice a day")
+        self.assertEqual(core.parse_duration("2 weeks"), "2 weeks")
+
+        prescription.frequency = "3"
+        prescription.duration = "7"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "data.json")
+            self.tracker.save(path)
+            loaded = MediTrack.load(path).prescriptions[prescription.id]
+        self.assertEqual(loaded.frequency, "3 times daily")
+        self.assertEqual(loaded.duration, "7 days")
+
     # A medicine that matches an allergy is refused unless the professional allows it.
     def test_allergy_warning(self):
         patient = self.tracker.get_patient(self.kim.id, "PAT-0001")
