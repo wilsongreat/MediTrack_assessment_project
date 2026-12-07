@@ -72,11 +72,6 @@ def set_up_styles(root):
     style.configure("Hint.TLabel", foreground=HINT_COLOUR, font=SMALL_FONT)
     style.configure("Section.TLabel", font=SECTION_FONT)
     style.configure(
-        "Status.TLabel", background=PAGE_COLOUR, foreground=MUTED_COLOUR,
-        font=SMALL_FONT, padding=(PADDING, 4),
-    )
-    style.configure("TSeparator", background=CARD_BORDER)
-    style.configure(
         "TEntry", fieldbackground=FIELD_COLOUR, foreground=TEXT_COLOUR,
         insertcolor=TEXT_COLOUR, padding=6,
         selectbackground=FOCUS_COLOUR, selectforeground=TEXT_COLOUR,
@@ -240,14 +235,6 @@ class MediTrackApp(ttk.Frame):
         # Copies of documents are kept next to the data file.
         self.data_folder = os.path.dirname(os.path.abspath(path))
         self.pack(fill="both", expand=True)
-
-
-        self.status = tk.StringVar(value="Sign in or create an account.")
-        ttk.Label(self, textvariable=self.status, style="Status.TLabel", anchor="w").pack(
-            side="bottom", fill="x"
-        )
-        ttk.Separator(self).pack(side="bottom", fill="x")
-
 
         self.middle = tk.Frame(
             self, background=CARD_COLOUR, padx=PADDING * 4, pady=PADDING * 4,
@@ -1533,7 +1520,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(f"Added {document.id}: {document.title}.")
         self.show_history()
         self.document_table.selection_set(document.id)
         self.document_table.see(document.id)
@@ -1551,7 +1537,6 @@ class MediTrackApp(ttk.Frame):
         except (MediTrackError, OSError) as error:
             self.show_error(str(error))
             return
-        self.status.set(f"Opened {chosen[0]}.")
 
     # Runs when a document row is double-clicked.
     def double_click_document(self, event):
@@ -1582,9 +1567,8 @@ class MediTrackApp(ttk.Frame):
         for key in keys:
             self.fields[key].set("")
 
-    # Shows an error in a pop-up box and on the status line.
+    # Shows an error in a pop-up box.
     def show_error(self, message):
-        self.status.set(f"Error: {message}")
         messagebox.showerror("MediTrack", message, parent=self)
 
     # ----- Actions -----
@@ -1601,7 +1585,6 @@ class MediTrackApp(ttk.Frame):
             self.show_error(str(error))
             return
         self.clear_fields(["sign_in_email", "sign_in_password"])
-        self.status.set(f"Welcome back, {self.user.name}.")
         self.show_signed_in()
 
     # Checks the details, creates the account and shows the signed-in screen.
@@ -1627,7 +1610,6 @@ class MediTrackApp(ttk.Frame):
             "sign_up_password", "sign_up_confirm",
         ])
         self.user = professional
-        self.status.set(f"Created account for {professional.name} ({professional.id}).")
         self.show_signed_in()
 
     # Runs when Add patient or Save changes is pressed. Checks the details,
@@ -1642,7 +1624,6 @@ class MediTrackApp(ttk.Frame):
                 patient = self.tracker.add_patient(
                     self.user.id, name, date_of_birth, phone, allergies
                 )
-                message = f"Added patient {patient.name} ({patient.id})."
             else:
                 patient = self.tracker.get_patient(self.user.id, self.editing_patient_id)
                 same_name = clean_text(name, "Name") == patient.name
@@ -1650,19 +1631,16 @@ class MediTrackApp(ttk.Frame):
                 same_phone = parse_phone(phone) == patient.phone
                 same_allergies = allergies == patient.allergies
                 if same_name and same_birthday and same_phone and same_allergies:
-                    self.status.set("No changes made.")
                     self.show_patients()
                     self.select_patient_row(patient.id)
                     return
                 self.tracker.edit_patient(
                     self.user.id, patient.id, name, date_of_birth, phone, allergies
                 )
-                message = f"Saved changes to {patient.name} ({patient.id})."
             self.tracker.save(self.path)
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(message)
         self.show_patients()
         self.select_patient_row(patient.id)
 
@@ -1683,10 +1661,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        patient = self.tracker.get_patient(self.user.id, patient_id)
-        self.status.set(
-            f"Booked {appointment.id}: {patient.name}, {describe_time(appointment.when)}."
-        )
         self.show_appointments()
         self.appointment_table.selection_set(appointment.id)
         self.appointment_table.see(appointment.id)
@@ -1704,7 +1678,6 @@ class MediTrackApp(ttk.Frame):
             parent=self,
         )
         if not sure:
-            self.status.set("Not cancelled.")
             return
         try:
             self.tracker.cancel_appointment(self.user.id, appointment.id)
@@ -1712,7 +1685,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(f"Cancelled {appointment.id}.")
         self.show_appointments()
         self.appointment_table.selection_set(appointment.id)
 
@@ -1728,7 +1700,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(f"Marked {appointment.id} as completed.")
         self.show_appointments()
         self.appointment_table.selection_set(appointment.id)
 
@@ -1764,7 +1735,6 @@ class MediTrackApp(ttk.Frame):
                     icon="warning", default="no", parent=self,
                 )
                 if not sure:
-                    self.status.set("Prescription not added.")
                     return
                 prescription = self.tracker.add_prescription(
                     self.user.id, appointment.id, *details, allow_allergy=True
@@ -1773,10 +1743,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(
-            f"Added {prescription.id}: {prescription.medicine} {prescription.dose} "
-            f"for {patient.name}."
-        )
         self.after_adding(appointment.id, prescription.id)
 
     # Runs when Add recommendation is pressed on the form.
@@ -1794,8 +1760,6 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        patient = self.tracker.get_patient(self.user.id, recommendation.patient_id)
-        self.status.set(f"Added {recommendation.id} for {patient.name}.")
         self.after_adding(recommendation.appointment_id, None)
 
     # After adding, goes back where the form was opened from: the
@@ -1822,7 +1786,6 @@ class MediTrackApp(ttk.Frame):
             return
         self.show_prescription_details(prescription.id, "prescriptions")
         self.entries["stop_reason"].focus_set()
-        self.status.set("Type a reason if you like, then press Stop prescription.")
 
     # Runs when Stop prescription is pressed on the details screen. Asks
     # first, then stops it with the optional reason.
@@ -1838,7 +1801,6 @@ class MediTrackApp(ttk.Frame):
             parent=self,
         )
         if not sure:
-            self.status.set("Not stopped.")
             return
         try:
             self.tracker.stop_prescription(
@@ -1848,12 +1810,10 @@ class MediTrackApp(ttk.Frame):
         except MediTrackError as error:
             self.show_error(str(error))
             return
-        self.status.set(f"Stopped {prescription.id}.")
         self.show_prescription_details(prescription.id, self.prescription_back_to)
 
     # Signs out the professional, clears the fields and shows the sign-in screen.
     def sign_out(self):
-        self.status.set(f"Signed out {self.user.name}.")
         self.user = None
         self.editing_patient_id = None
         self.viewing_appointment_id = None
