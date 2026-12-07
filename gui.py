@@ -213,6 +213,8 @@ class MediTrackApp(ttk.Frame):
         self.user = None  
         self.fields = {}
         self.entries = {}
+        # The Show/Hide buttons of the password boxes, by field key.
+        self.password_buttons = {}
   
         self.current_screen = None
         self.editing_patient_id = None
@@ -304,6 +306,13 @@ class MediTrackApp(ttk.Frame):
         entry.grid(row=row + 1, column=0, sticky="ew")
         entry.bind("<Return>", self.press_enter)
         self.entries[key] = entry
+        if hidden:
+            button = ttk.Button(
+                screen, text="Show", style="Link.TButton", width=0,
+                command=lambda: self.toggle_password(key),
+            )
+            button.grid(row=row, column=0, sticky="e", pady=(PADDING, 2))
+            self.password_buttons[key] = button
         row = row + 2
         if hint is not None:
             ttk.Label(screen, text=hint, style="Hint.TLabel").grid(
@@ -311,6 +320,19 @@ class MediTrackApp(ttk.Frame):
             )
             row = row + 1
         return row
+
+    # Runs when Show or Hide is pressed next to a password box.
+    def toggle_password(self, key):
+        if self.entries[key].cget("show") == "":
+            self.hide_password(key)
+        else:
+            self.entries[key].configure(show="")
+            self.password_buttons[key].configure(text="Hide")
+
+    # Covers a password box with dots again.
+    def hide_password(self, key):
+        self.entries[key].configure(show="•")
+        self.password_buttons[key].configure(text="Show")
 
     # Adds the main button, full width, on the given row. Returns the next free row.
     def add_main_button(self, screen, row, text, command):
@@ -942,6 +964,9 @@ class MediTrackApp(ttk.Frame):
     def show_screen(self, screen, name):
         for other in self.all_screens:
             other.pack_forget()
+        # A password left showing is hidden again when the screen changes.
+        for key in self.password_buttons:
+            self.hide_password(key)
         screen.pack()
         self.current_screen = name
 

@@ -537,6 +537,24 @@ class GuiTests(unittest.TestCase):
         )
         self.app.save_prescription()
 
+    # Each password box can be shown and hidden, and is hidden again on leaving.
+    def test_show_and_hide_passwords(self):
+        for key in ["sign_in_password", "sign_up_password", "sign_up_confirm"]:
+            entry = self.app.entries[key]
+            button = self.app.password_buttons[key]
+            self.set_fields(**{key: PASSWORD})
+            self.assertEqual(entry.cget("show"), "•")
+            button.invoke()
+            self.assertEqual(entry.cget("show"), "")
+            self.assertEqual(button.cget("text"), "Hide")
+            self.assertEqual(entry.get(), PASSWORD)
+            button.invoke()
+            self.assertEqual(entry.cget("show"), "•")
+            self.assertEqual(button.cget("text"), "Show")
+            button.invoke()
+            self.app.show_sign_up()
+            self.assertEqual(entry.cget("show"), "•")
+
     # Sign up, sign out, then sign in again.
     def test_sign_up_and_sign_in(self):
         self.assertEqual(self.app.current_screen, "sign in")
