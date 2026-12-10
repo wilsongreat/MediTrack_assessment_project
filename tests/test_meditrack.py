@@ -1,9 +1,13 @@
+# AI acknowledgment: Generative AI tools were used to assist with reviewing, debugging,
+# and suggesting testcases ideas.
+
 import contextlib
 import io
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from datetime import date, datetime
 from unittest import mock
@@ -28,7 +32,7 @@ EMAIL = "ada@example.com"
 NOW = datetime(2026, 11, 21, 12, 0)
 
 # Real password hashing is slow on purpose. The tests use fewer rounds.
-_fast_hashing = mock.patch.object(core, "HASH_ITERATIONS", 1000)
+_fast_hashing = mock.patch.object(core.tracker, "HASH_ITERATIONS", 1000)
 
 
 def setUpModule():
@@ -303,7 +307,7 @@ class MedicalHistoryTests(unittest.TestCase):
         for path in bad:
             with self.assertRaises(ValidationError):
                 self.tracker.add_medical_document(self.kim.id, "PAT-0001", path, "", self.folder)
-        with mock.patch.object(core, "DOCUMENT_MAX_BYTES", 5):
+        with mock.patch.object(core.storage, "DOCUMENT_MAX_BYTES", 5):
             with self.assertRaises(ValidationError):
                 self.tracker.add_medical_document(
                     self.kim.id, "PAT-0001", self.make_file("big.pdf"), "", self.folder
@@ -703,5 +707,51 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(saved.stop_reason, "Rash")
 
 
+# ----- Running the tests -----
+
+# Prints "Passed", "Failed" or "Skipped" and the test's name as each test
+# finishes, instead of unittest's usual dots.
+class PrintEachResult(unittest.TestResult):
+    def test_name(self, test):
+        return f"{type(test).__name__}.{test._testMethodName}"
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        print(f"Passed: {self.test_name(test)}")
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        print(f"Failed: {self.test_name(test)}")
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        print(f"Failed: {self.test_name(test)} (error)")
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        print(f"Skipped: {self.test_name(test)} ({reason})")
+
+
+def run_tests():
+    tests = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = PrintEachResult()
+    start = time.perf_counter()
+    tests.run(result)
+    seconds = time.perf_counter() - start
+
+    # Show why each failed test failed.
+    for test, details in result.failures + result.errors:
+        print()
+        print(f"Why {result.test_name(test)} failed:")
+        print(details)
+
+    failed = len(result.failures) + len(result.errors)
+    passed = result.testsRun - failed - len(result.skipped)
+    print()
+    print(f"Ran {result.testsRun} tests in {seconds:.2f} seconds.")
+    print(f"{passed} passed, {failed} failed, {len(result.skipped)} skipped.")
+    return result.wasSuccessful()
+
+
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(0 if run_tests() else 1)

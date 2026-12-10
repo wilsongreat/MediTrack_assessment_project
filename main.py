@@ -1,3 +1,6 @@
+# AI acknowledgment: Generative AI tools were used to assist with reviewing, debugging,
+# and suggesting improvements in some areas of this work.
+
 """MediTrack text-based application."""
 
 import datetime
@@ -12,7 +15,8 @@ from core import ACTIVE, BOOKED, COMPLETED, NOTES_MAX_LENGTH, RECOMMENDATION_MAX
 
 ## Constants
 APP_FOLDER = os.path.dirname(os.path.abspath(__file__))
-DATA_FILE = os.path.join(APP_FOLDER, "meditrack_data.json")
+# The data file and the medical_history folder of documents live in data/.
+DATA_FILE = os.path.join(APP_FOLDER, "data", "meditrack_data.json")
 
 # A special error we raise when the user types "cancel" at any question.
 # The menu catches it, prints "Cancelled." and shows the menu again.
